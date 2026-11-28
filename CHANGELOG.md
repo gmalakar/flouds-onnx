@@ -7,6 +7,18 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.0.0rc1] - 2026-11-28
+
+First pre-release of 3.0.0 (branch `releases/3.0.0`; flouds-platform ADR-031), for testing the Flouds platform images. 3.0.0 keeps no compatibility with 2.x; this pre-release only adds. Install it explicitly (`pip install flouds-onnx==3.0.0rc1`): pip does not pick pre-releases by itself.
+
+### Changed
+
+- The release workflow and `tools/bump_version.py` accept PEP 440 pre-releases (`vX.Y.ZaN`, `bN`, `rcN`); a pre-release tag is published to PyPI and as a GitHub pre-release.
+
+### Added
+
+- `flouds_onnx.serving`: the serving config, one closed schema per kind (`EmbeddingServing` fe, `RankerServing`, `ClassifierServing` sc, `Seq2SeqServing` s2s, `LlmServing`, `BundleServing` docling; unknown fields refused) with `parse_serving`, `serving_json_schema`; `default_serving(kind, model_config=, hf_config=, bundle=)` builds the config a new version starts with (max tokens capped by the model's positions, pooling, normalisation, chunking in tokens, generation defaults, labels); `resolve_serving(config, io_signature)` fills the encoder graph's `inputs` and `output` from the IO signature and reports problems (missing inputs, unknown output, pooled output with a pooling); `pool` (mean, cls, max, last, none) and `l2_normalize`; `serving.json` (`write_serving`, `read_serving`) and `serving_hash`. Per-request overrides are an allow-list per kind (`OVERRIDABLE`, `OverrideRule`).
+
 ## [2.2.0] - 2026-11-27
 
 ### Added

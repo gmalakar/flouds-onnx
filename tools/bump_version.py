@@ -1,7 +1,7 @@
 # =============================================================================
 # File: bump_version.py
 # Date Created: 2026-06-12
-# Date Updated: 2026-06-12
+# Date Updated: 2026-11-28
 # Copyright (c) 2026 Goutam Malakar.
 # SPDX-License-Identifier: Apache-2.0
 # =============================================================================
@@ -19,9 +19,9 @@ ROOT = Path(__file__).parent.parent
 
 
 def bump(new_version: str) -> None:
-    # Validate semver shape
-    if not re.fullmatch(r"\d+\.\d+\.\d+", new_version):
-        print(f"ERROR: '{new_version}' is not a valid semver (x.y.z)")
+    # x.y.z, or a PEP 440 pre-release of it (x.y.zaN, x.y.zbN, x.y.zrcN)
+    if not re.fullmatch(r"\d+\.\d+\.\d+((a|b|rc)\d+)?", new_version):
+        print(f"ERROR: '{new_version}' is not x.y.z or a pre-release x.y.z(a|b|rc)N")
         sys.exit(1)
 
     # pyproject.toml

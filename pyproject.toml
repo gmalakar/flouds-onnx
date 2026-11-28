@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flouds-onnx"
-version = "2.2.0"
+version = "3.0.0rc1"
 description = "Ollama-style ONNX model store and runtime - pull, cache, and serve ORT sessions"
 readme = { file = "README.md", content-type = "text/markdown" }
 keywords = ["onnx", "onnxruntime", "model-serving", "huggingface", "inference", "flouds", "flouds-onnx"]
@@ -111,7 +111,8 @@ profile = "black"
 line_length = 150
 
 [tool.mypy]
-python_version = "3.11"
+# 3.12: the stubs of numpy 2.5 use `type` statements, which mypy parses only from 3.12
+python_version = "3.12"
 exclude = "(tests/|examples/|tools/|scripts/|setup_dev)"
 ignore_missing_imports = true
 follow_imports = "skip"
