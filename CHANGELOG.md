@@ -7,6 +7,14 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Serving `cleanup.dashes` (default on): hyphen and dash look-alikes (U+2010-U+2015, U+2212, U+FE58, U+FE63, U+FF0D) become `-` and soft hyphens (U+00AD) are removed, after NFKC. Text extracted from PDFs (`fine\u2010tune`), pasted text (`fine\u2011tune`) and typed queries (`fine-tune`) now give the same tokens; before, the same query ranked a different passage first depending on its dash. `flouds_onnx.tasks.normalize_dashes(text)`.
+
+### Changed
+
+- `cleanup` moved from the embedding config to every encoder config: rankers (`tasks.rerank`) and classifiers (`tasks.classify`) now clean their query, passages and texts (NFKC, dashes, HTML, whitespace) before lowercasing, like the text an embedding model stored. A stored ranker or classifier config without `cleanup` gets the defaults.
+
 ## [3.0.0rc2] - 2026-11-29
 
 Second pre-release of 3.0.0 (branch `releases/3.0.0`; flouds-platform ADR-031 P4): the shared inference layer the Flouds runtimes and flouds-models validation run on. Install it explicitly (`pip install flouds-onnx==3.0.0rc2`). It still only adds; `ModelConfig` and the legacy helpers go in 3.0.0.

@@ -23,7 +23,7 @@ from flouds_onnx.tasks._common import OverrideError, TaskError, check_overrides
 from flouds_onnx.tasks.embed import EmbeddedChunk, Embedding, embed
 from flouds_onnx.tasks.generate import Generated, format_prompt, generate, generation_kwargs, to_messages
 from flouds_onnx.tasks.score import Classification, classify, rerank
-from flouds_onnx.tasks.text import clean_text, split_units
+from flouds_onnx.tasks.text import clean_text, normalize_dashes, split_units
 
 __all__ = [
     "Classification",
@@ -39,6 +39,7 @@ __all__ = [
     "format_prompt",
     "generate",
     "generation_kwargs",
+    "normalize_dashes",
     "rerank",
     "split_units",
     "to_messages",

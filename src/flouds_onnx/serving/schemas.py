@@ -73,9 +73,10 @@ class TokenizerSettings(_Closed):
 
 
 class Cleanup(_Closed):
-    """Text cleanup before tokenizing (embeddings)."""
+    """Text cleanup before tokenizing (embeddings, rankers, classifiers)."""
 
     nfkc: bool = True
+    dashes: bool = Field(default=True, description='Hyphen and dash look-alikes become "-", soft hyphens are removed')
     strip_html: bool = True
     collapse_whitespace: bool = True
     remove_emojis: bool = False
@@ -139,6 +140,7 @@ class _Encoder(_Base):
     output: str = Field(default="", description="Graph output to read; empty until resolved")
     tokenizer: TokenizerSettings = Field(default_factory=TokenizerSettings)
     batch_size: int = Field(default=32, ge=1, le=1024)
+    cleanup: Cleanup = Field(default_factory=Cleanup)
 
     @property
     def resolved(self) -> bool:
@@ -151,7 +153,6 @@ class EmbeddingServing(_Encoder):
     normalize: bool = True
     dimension: Optional[int] = Field(default=None, ge=1, description="Measured at validation")
     matryoshka_dims: List[int] = Field(default_factory=list, description="Smaller dimensions the model was trained for")
-    cleanup: Cleanup = Field(default_factory=Cleanup)
     chunking: Chunking = Field(default_factory=Chunking)
 
     @model_validator(mode="after")

@@ -9,6 +9,8 @@ Cross-encoder scores (``ranker``) and class probabilities (``sc``), from the log
 the serving config names: ``score.logit_index`` picks the score, ``score.activation``
 (none, sigmoid, softmax) turns logits into scores or probabilities. Inputs are
 truncated to ``tokenizer.max_tokens``; for a ranker the passage is cut before the query.
+Queries, passages and texts get the config's ``cleanup`` (NFKC, dashes, HTML, whitespace)
+before lowercasing, like the text an embedding model stored.
 
 Request overrides (D4): ``batch_size`` for a ranker, when the version allows it.
 """
@@ -29,6 +31,7 @@ from flouds_onnx.tasks._common import (
     run_encoder,
     serving_for,
 )
+from flouds_onnx.tasks.text import clean_text
 
 
 @dataclass(frozen=True)
@@ -51,11 +54,11 @@ def rerank(
     accepted = check_overrides(config, overrides)
     if not passages:
         return []
-    query = _case(config, query)
+    query = _prepare(config, query)
     tokenizer = prepare_tokenizer(loaded, config)
     batch_size = int(accepted.get("batch_size") or config.batch_size)
     scores: List[float] = []
-    for batch in batches([_case(config, p) for p in passages], batch_size):
+    for batch in batches([_prepare(config, p) for p in passages], batch_size):
         encoded = _encode_pairs(tokenizer, config, [query] * len(batch), batch)
         logits = run_encoder(loaded, config, encoder_feed(config, encoded))
         scores.extend(float(s) for s in _scores(logits, config.score))
@@ -75,7 +78,7 @@ def classify(
     check_overrides(config, overrides)
     tokenizer = prepare_tokenizer(loaded, config)
     results: List[Classification] = []
-    for batch in batches([_case(config, t) for t in texts], config.batch_size):
+    for batch in batches([_prepare(config, t) for t in texts], config.batch_size):
         encoded = tokenizer(batch, padding=True, truncation=True, max_length=config.tokenizer.max_tokens, return_tensors="np")
         logits = np.asarray(run_encoder(loaded, config, encoder_feed(config, encoded)), dtype=np.float64)
         if logits.ndim == 1:
@@ -90,8 +93,9 @@ def classify(
     return results
 
 
-def _case(config: Any, text: str) -> str:
-    text = str(text or "")
+def _prepare(config: Any, text: str) -> str:
+    """*text* after the config's cleanup, then lowercased when the tokenizer wants it."""
+    text = clean_text(text, config.cleanup)
     return text.lower() if config.tokenizer.lowercase else text
 
 

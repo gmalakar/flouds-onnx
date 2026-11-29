@@ -5,8 +5,8 @@
 """
 flouds_onnx.tasks.text
 ~~~~~~~~~~~~~~~~~~~~~~
-Text cleanup before embedding (serving ``cleanup``) and splitting into units for
-chunking. Paragraph breaks survive whitespace collapsing, so ``paragraph`` chunking
+Text cleanup before tokenizing (serving ``cleanup``: embeddings, rankers, classifiers)
+and splitting into units for chunking. Paragraph breaks survive whitespace collapsing, so ``paragraph`` chunking
 still has something to split on.
 """
 from __future__ import annotations
@@ -29,6 +29,29 @@ _EMOJI = re.compile(
     "\U0000fe0f\U0000200d"  # variation selector, zero-width joiner
     "]+"
 )
+# Hyphen and dash look-alikes (PDF extraction, word processors, pasted text) become "-",
+# so "fine\u2010tune", "fine\u2011tune" and "fine-tune" are the same tokens; the soft
+# hyphen U+00AD (an invisible break hint) is dropped.
+_DASHES = str.maketrans(
+    {
+        "\u2010": "-",  # hyphen
+        "\u2011": "-",  # non-breaking hyphen
+        "\u2012": "-",  # figure dash
+        "\u2013": "-",  # en dash
+        "\u2014": "-",  # em dash
+        "\u2015": "-",  # horizontal bar
+        "\u2212": "-",  # minus sign
+        "\ufe58": "-",  # small em dash
+        "\ufe63": "-",  # small hyphen-minus
+        "\uff0d": "-",  # fullwidth hyphen-minus
+        "\u00ad": None,  # soft hyphen
+    }
+)
+
+
+def normalize_dashes(text: str) -> str:
+    """*text* with every hyphen or dash look-alike as "-" and soft hyphens removed."""
+    return str(text or "").translate(_DASHES)
 
 
 def clean_text(text: str, cleanup: Any) -> str:
@@ -37,6 +60,8 @@ def clean_text(text: str, cleanup: Any) -> str:
     value = str(text or "")
     if cleanup.nfkc:
         value = unicodedata.normalize("NFKC", value)
+    if cleanup.dashes:
+        value = normalize_dashes(value)
     if cleanup.strip_html:
         value = html.unescape(_TAG.sub(" ", value))
     if cleanup.remove_emojis:

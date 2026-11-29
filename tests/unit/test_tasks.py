@@ -27,6 +27,7 @@ from flouds_onnx.serving import (  # noqa: E402
     Score,
     Seq2SeqServing,
     TokenizerSettings,
+    parse_serving,
 )
 from flouds_onnx.tasks import (  # noqa: E402
     OverrideError,
@@ -37,13 +38,14 @@ from flouds_onnx.tasks import (  # noqa: E402
     format_prompt,
     generate,
     generation_kwargs,
+    normalize_dashes,
     rerank,
     split_units,
 )
 
 from . import tiny_graphs  # noqa: E402
 
-VOCAB = ["[PAD]", "[UNK]", "a", "b", "c", "d", "e", "hello", "world", "one.", "two.", "three.", "q"]
+VOCAB = ["[PAD]", "[UNK]", "a", "b", "c", "d", "e", "hello", "world", "one.", "two.", "three.", "q", "a-b"]
 SCALE = tiny_graphs.SCALE
 
 
@@ -116,6 +118,14 @@ def test_cleanup_keeps_other_scripts_and_paragraphs():
     assert "Привет" in cleaned and "🙂" not in cleaned and "&" in cleaned
     assert cleaned.split("\n\n") == ["Héllo & Привет", "second para"]
     assert clean_text("Héllo", Cleanup(ascii_only=True)) == "Hllo"
+
+
+def test_cleanup_makes_every_dash_a_hyphen():
+    text = "fine\u2010tune fine\u2011tune week 5\u20136 a\u2014b x\u2212y fine\u00adtuning"
+    assert clean_text(text, Cleanup()) == "fine-tune fine-tune week 5-6 a-b x-y finetuning"
+    assert normalize_dashes("\ufe58\ufe63\uff0d\u2012\u2015") == "-----"
+    # Off: NFKC alone still turns the non-breaking hyphen into U+2010, never into "-".
+    assert clean_text("fine\u2011tune", Cleanup(dashes=False)) == "fine\u2010tune"
 
 
 def test_split_units():
@@ -261,6 +271,24 @@ def test_rerank_activation_and_logit_index(tmp_path):
     assert rerank(loaded, "a", []) == []
 
 
+def test_rerank_cleans_the_query_and_passages(tmp_path):
+    """A dash variant or HTML in the query or a passage scores like the plain text."""
+    loaded = _loaded(tmp_path, _logits_session(1), _ranker(), "ranker")
+    plain = rerank(loaded, "q", ["a-b", "a"])
+    assert rerank(loaded, "<b>q</b>", ["a\u2010b", "<i>a</i>"]) == plain
+    assert rerank(loaded, "q", ["a\u2011b"]) == plain[:1]
+    raw = _loaded(tmp_path, _logits_session(1), _ranker(cleanup=Cleanup(dashes=False)), "ranker")
+    assert rerank(raw, "q", ["a\u2011b"]) != plain[:1]  # an unknown token without the dash step
+
+
+def test_ranker_and_classifier_configs_have_cleanup():
+    assert RankerServing.model_validate({"onnx_file": "m.onnx"}).cleanup == Cleanup()
+    assert ClassifierServing.model_validate({"onnx_file": "m.onnx"}).cleanup.dashes is True
+    # A frozen ranker config written before cleanup existed still parses (defaults).
+    old = parse_serving({"kind": "ranker", "onnx_file": "m.onnx", "score": {"logit_index": 0}})
+    assert old.cleanup.dashes is True
+
+
 def test_rerank_refuses_overrides_not_allowed(tmp_path):
     loaded = _loaded(tmp_path, _logits_session(1), _ranker(), "ranker")
     with pytest.raises(OverrideError, match="batch_size"):
@@ -278,6 +306,8 @@ def test_classify_softmax_labels(tmp_path):
     loaded = _loaded(tmp_path, _logits_session(2), serving, "sc")
     [result] = classify(loaded, ["a"])
     assert result.label == "high" and np.isclose(sum(result.scores.values()), 1.0)
+    [plain, dashed] = classify(loaded, ["a-b", "a\u2013b"])
+    assert dashed.scores == plain.scores
 
 
 def test_a_task_refuses_the_wrong_kind(tmp_path):
