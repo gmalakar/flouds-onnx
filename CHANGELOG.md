@@ -7,6 +7,8 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.0.0rc3] - 2026-11-29
+
 flouds-onnx becomes a thin inference library for model versions prepared by flouds-models (flouds-platform ADR-031, P4g). Breaking: there is no compatibility with 2.x or the 3.0.0 pre-releases' store API, and no aliases for removed names.
 
 ### Removed
