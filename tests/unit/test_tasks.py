@@ -382,7 +382,9 @@ def test_format_prompt_plain_prefix_and_template(tmp_path):
     serving = Seq2SeqServing(prompt_prefix="summarize: ")
     assert format_prompt(tokenizer, serving, "a b") == "summarize: a b"
     chat = [{"role": "system", "content": "be brief"}, {"role": "user", "content": "a"}]
-    assert format_prompt(tokenizer, Seq2SeqServing(), chat) == "system: be brief\nuser: a"
+    assert format_prompt(tokenizer, Seq2SeqServing(), chat) == "be brief\n\na"
+    turns = [*chat, {"role": "assistant", "content": "b"}, {"role": "user", "content": "c"}]
+    assert format_prompt(tokenizer, Seq2SeqServing(), turns) == "system: be brief\nuser: a\nassistant: b\nuser: c"
     templated = LlmServing(chat_template="{% for m in messages %}<{{ m.role }}>{{ m.content }}{% endfor %}<assistant>")
     assert format_prompt(tokenizer, templated, chat) == "<system>be brief<user>a<assistant>"
 

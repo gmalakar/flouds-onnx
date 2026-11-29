@@ -8,8 +8,8 @@ flouds_onnx.tasks.generate
 Text generation from an ``s2s`` or ``llm`` version, exactly as its serving config says:
 
 1. the prompt: the config's ``chat_template``, else the tokenizer's own, else the
-   messages as ``role: content`` lines (a single user message as its text), with
-   ``prompt_prefix`` in front;
+   message texts as paragraphs (``role: content`` lines once there is an assistant
+   turn), with ``prompt_prefix`` in front;
 2. tokenised with truncation to ``tokenizer.max_tokens`` on the configured side;
 3. ``generate`` with the attention mask and the ``generation`` settings: greedy when
    ``temperature`` is 0 and ``do_sample`` is off, sampling otherwise;
@@ -67,8 +67,10 @@ def format_prompt(tokenizer: Any, serving: Any, prompt: Messages) -> str:
             )
         except Exception as exc:
             raise TaskError(f"The chat template failed: {exc}") from exc
-    elif len(messages) == 1 and messages[0]["role"] == "user":
-        text = messages[0]["content"]
+    elif not any(m["role"] == "assistant" for m in messages):
+        # An instruction and a text (no conversation): plain paragraphs, so a seq2seq
+        # model's prompt_prefix ("summarize: ") reads naturally.
+        text = "\n\n".join(m["content"] for m in messages if m["content"].strip())
     else:
         text = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
     return f"{serving.prompt_prefix}{text}"
