@@ -7,6 +7,16 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `flouds_onnx.tasks`: inference driven by a version's serving config (flouds-platform ADR-031), the one implementation the runtimes serve with and flouds-models validates with. Synchronous and thread-safe; run them in a thread pool.
+  - `embed(loaded, texts, serving=, overrides=)`: cleanup (NFKC, HTML, whitespace with paragraph breaks kept, emoji removal that keeps every script, optional ASCII-only), lowercasing only when `tokenizer.lowercase` is set, chunking by tokens (`token` windows with overlap; `sentence`/`paragraph` units packed up to `size_tokens`; `none`), one `session.run` per `batch_size` chunks across all texts, pooling over the attention mask, `output_dimension` (matryoshka) then L2 normalisation, `join` mean/max (normalised again) or none. Returns `Embedding(chunks, vector, dimension)`.
+  - `rerank(loaded, query, passages)`: pairs truncated to `tokenizer.max_tokens` (passage first), `score.logit_index` and `score.activation`; one score per passage in order. `classify(loaded, texts)`: per-label scores and the top label.
+  - `generate(loaded, prompt_or_messages)`: the config's `chat_template`, else the tokenizer's, else `role: content` lines, with `prompt_prefix`; truncation to `max_tokens`; the attention mask is passed; greedy unless `do_sample` or `temperature > 0`; seq2seq output is used whole, a decoder output loses the prompt tokens; cut at the first `stop` string. Returns `Generated(text, input_tokens, output_tokens, input_truncated, finish_reason)`.
+  - Request overrides (D4): only the fields in the config's `request_overrides`, within their bounds; anything else raises `OverrideError` (a `TaskError`, itself a `ValueError`).
+- Decoder-only `llm` versions load as `ORTModelForCausalLM` (`SessionStrategy.ORT_CAUSAL_LM`, `LoadedModel.is_causal`).
+- `LoadedModel.serving`: the loader reads `serving.json` at the store root (a deployed version folder) and takes the session strategy (`strategy_for_serving`), the encoder graph (`onnx_file`, loaded exactly) and the legacy tokenizer from it. `LoadedModel.thread_tokenizer()` gives each thread its own tokenizer; sharing one fast tokenizer across threads can fail ("Already borrowed").
+
 ## [3.0.0rc1] - 2026-11-28
 
 First pre-release of 3.0.0 (branch `releases/3.0.0`; flouds-platform ADR-031), for testing the Flouds platform images. 3.0.0 keeps no compatibility with 2.x; this pre-release only adds. Install it explicitly (`pip install flouds-onnx==3.0.0rc1`): pip does not pick pre-releases by itself.

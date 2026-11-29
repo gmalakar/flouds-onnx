@@ -73,8 +73,19 @@ class OrtInferenceSessionLoader:
         strict_provider: bool = False,
         intra_op_num_threads: Optional[int] = None,
         inter_op_num_threads: Optional[int] = None,
+        onnx_file: Optional[str] = None,
     ) -> ort.InferenceSession:
-        onnx_path = OrtInferenceSessionLoader._resolve_onnx_file(model_dir, config)
+        """Load the graph *onnx_file* names (the serving config's), or else the first
+        usable one of the config's candidates."""
+        if onnx_file:
+            try:
+                onnx_path = safe_join(model_dir, onnx_file)
+            except ValueError as exc:
+                raise ModelLoadError(f"onnx_file '{onnx_file}' is outside '{model_dir}'") from exc
+            if not os.path.isfile(onnx_path):
+                raise ModelLoadError(f"onnx_file '{onnx_file}' is not in '{model_dir}'")
+        else:
+            onnx_path = OrtInferenceSessionLoader._resolve_onnx_file(model_dir, config)
         resolved_provider = OrtInferenceSessionLoader._resolve_provider(provider, strict_provider)
         session_options = build_session_options(intra_op_num_threads, inter_op_num_threads)
         log.debug("OrtInferenceSessionLoader: loading '%s' provider=%s", onnx_path, resolved_provider)

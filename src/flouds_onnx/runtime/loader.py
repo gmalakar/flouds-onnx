@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, List, Optional
+from pathlib import Path
+from typing import Any, Callable, List, Optional
 
 import onnxruntime as ort
 
@@ -20,8 +21,9 @@ from flouds_onnx.config.model_config import ModelConfig
 from flouds_onnx.config.settings import FloudsOnnxSettings
 from flouds_onnx.exceptions import ModelNotFoundError
 from flouds_onnx.runtime.session_pool import SessionPool
-from flouds_onnx.runtime.strategy import SessionStrategy, resolve_strategy
+from flouds_onnx.runtime.strategy import SessionStrategy, resolve_strategy, strategy_for_serving
 from flouds_onnx.runtime.tokenizer_cache import TokenizerCache
+from flouds_onnx.serving.schemas import SERVING_FILE, parse_serving
 from flouds_onnx.store.manifest import ModelManifest
 from flouds_onnx.store.registry import ModelRegistry
 
@@ -35,6 +37,12 @@ class LoadedModel:
 
     ORT_INFERENCE_SESSION:  session is set, seq2seq_model is None.
     ORT_SEQ2SEQ_LM:         seq2seq_model is set, session is None.
+    ORT_CAUSAL_LM:          seq2seq_model is the ORTModelForCausalLM, session is None.
+
+    ``serving`` is the version's frozen serving config (``serving.json`` at the store
+    root, flouds-platform ADR-031) when there is one; ``flouds_onnx.tasks`` apply it.
+    Use :meth:`thread_tokenizer` from request threads: a tokenizer is not safe to share
+    across threads.
 
     model.run(output_names, input_feed)   — encoder models only.
     model.seq2seq_model.generate(...)     — seq2seq models.
@@ -48,10 +56,20 @@ class LoadedModel:
     session_strategy: SessionStrategy
     session: Optional[ort.InferenceSession] = field(default=None)
     seq2seq_model: Optional[Any] = field(default=None)
+    serving: Optional[Any] = field(default=None)
+    tokenizer_loader: Optional[Callable[[], Any]] = field(default=None, repr=False, compare=False)
 
     @property
     def is_seq2seq(self) -> bool:
         return self.session_strategy == SessionStrategy.ORT_SEQ2SEQ_LM
+
+    @property
+    def is_causal(self) -> bool:
+        return self.session_strategy == SessionStrategy.ORT_CAUSAL_LM
+
+    def thread_tokenizer(self) -> Any:
+        """This thread's tokenizer for the model (loaded once per thread)."""
+        return self.tokenizer_loader() if self.tokenizer_loader is not None else self.tokenizer
 
     def run(self, output_names: Any, input_feed: Any, run_options: Any = None) -> Any:
         """Proxy to session.run(). For seq2seq use model.seq2seq_model.generate() instead."""
@@ -182,34 +200,45 @@ class ModelLoader:
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
+    def read_serving(self) -> Optional[Any]:
+        """The serving config at the store root (``serving.json``), or None."""
+        path = Path(self._settings.models_root) / SERVING_FILE
+        if not path.is_file():
+            return None
+        return parse_serving(path.read_text(encoding="utf-8"))
+
     def _build(self, manifest: ModelManifest) -> LoadedModel:
         config = manifest.config or ModelConfig(model_name=manifest.model_name, model_for=manifest.model_for)
-        strategy = resolve_strategy(config)
+        serving = self.read_serving()
+        if serving is not None and serving.kind != manifest.model_for:
+            serving = None  # the store root holds another kind's version
+        strategy = strategy_for_serving(serving) if serving is not None else resolve_strategy(config)
         model_dir = self._registry.model_dir_path(manifest.model_name, manifest.model_for)
         provider = self._settings.session_provider
-        tokenizer = self._tokenizers.get_or_load(model_dir, use_legacy=config.legacy_tokenizer)
+        tok_settings = getattr(serving, "tokenizer", None)
+        legacy = bool(tok_settings.legacy) if tok_settings is not None else config.legacy_tokenizer
+        tokenizer = self._tokenizers.get_or_load(model_dir, use_legacy=legacy)
+        cache = self._tokenizers
 
+        def tokenizer_loader() -> Any:
+            return cache.get_or_load(model_dir, use_legacy=legacy)
+
+        common = {
+            "model_name": manifest.model_name,
+            "model_for": manifest.model_for,
+            "model_dir": model_dir,
+            "config": config,
+            "tokenizer": tokenizer,
+            "session_strategy": strategy,
+            "serving": serving,
+            "tokenizer_loader": tokenizer_loader,
+        }
         if strategy == SessionStrategy.ORT_INFERENCE_SESSION:
-            session = self._pool.get_or_load_encoder(model_dir, config, provider)
-            return LoadedModel(
-                model_name=manifest.model_name,
-                model_for=manifest.model_for,
-                model_dir=model_dir,
-                config=config,
-                tokenizer=tokenizer,
-                session_strategy=strategy,
-                session=session,
-                seq2seq_model=None,
-            )
-        else:
-            seq2seq = self._pool.get_or_load_seq2seq(model_dir, config, provider)
-            return LoadedModel(
-                model_name=manifest.model_name,
-                model_for=manifest.model_for,
-                model_dir=model_dir,
-                config=config,
-                tokenizer=tokenizer,
-                session_strategy=strategy,
-                session=None,
-                seq2seq_model=seq2seq,
-            )
+            onnx_file = getattr(serving, "onnx_file", None)
+            session = self._pool.get_or_load_encoder(model_dir, config, provider, onnx_file=onnx_file)
+            return LoadedModel(session=session, seq2seq_model=None, **common)
+        if strategy == SessionStrategy.ORT_CAUSAL_LM:
+            causal = self._pool.get_or_load_causal(model_dir, provider)
+            return LoadedModel(session=None, seq2seq_model=causal, **common)
+        seq2seq = self._pool.get_or_load_seq2seq(model_dir, config, provider)
+        return LoadedModel(session=None, seq2seq_model=seq2seq, **common)

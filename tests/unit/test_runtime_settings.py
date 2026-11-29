@@ -84,7 +84,7 @@ class TestSessionOptionsAndProviders:
         loader = ModelLoader(settings)
         with patch("flouds_onnx.runtime.session_pool.OrtInferenceSessionLoader.load", return_value=MagicMock()) as load:
             loader._pool.get_or_load_encoder(str(tmp_path / "m"), ModelConfig(model_name="m"))
-        assert load.call_args.kwargs == {"strict_provider": True, "intra_op_num_threads": 2, "inter_op_num_threads": 1}
+        assert load.call_args.kwargs == {"strict_provider": True, "intra_op_num_threads": 2, "inter_op_num_threads": 1, "onnx_file": None}
 
     def test_unavailable_provider_falls_back_to_cpu_by_default(self):
         with patch("flouds_onnx.runtime.ort_session.ort.get_available_providers", return_value=["CPUExecutionProvider"]):

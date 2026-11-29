@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from enum import Enum
+from typing import Any
 
 from flouds_onnx.config.model_config import ModelConfig
 
@@ -30,6 +31,22 @@ _ENCODER_ONLY_TYPES = {"fe", "sc", "ranker"}
 class SessionStrategy(str, Enum):
     ORT_INFERENCE_SESSION = "ort_inference_session"
     ORT_SEQ2SEQ_LM = "ort_seq2seq_lm"
+    ORT_CAUSAL_LM = "ort_causal_lm"
+
+
+def strategy_for_serving(serving: Any) -> SessionStrategy:
+    """The strategy a serving config asks for: encoders run one graph, ``s2s`` and a
+    seq2seq ``llm`` load ORTModelForSeq2SeqLM, a decoder ``llm`` ORTModelForCausalLM."""
+    kind = str(getattr(serving, "kind", ""))
+    if kind == "s2s":
+        return SessionStrategy.ORT_SEQ2SEQ_LM
+    if kind == "llm":
+        if getattr(serving, "strategy", "decoder") == "seq2seq":
+            return SessionStrategy.ORT_SEQ2SEQ_LM
+        return SessionStrategy.ORT_CAUSAL_LM
+    if kind in _ENCODER_ONLY_TYPES:
+        return SessionStrategy.ORT_INFERENCE_SESSION
+    raise ValueError(f"Kind '{kind}' has no ONNX session (bundles are not loaded)")
 
 
 def resolve_strategy(config: ModelConfig) -> SessionStrategy:

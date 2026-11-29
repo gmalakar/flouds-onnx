@@ -1,0 +1,45 @@
+# =============================================================================
+# Copyright (c) 2026 Goutam Malakar. All rights reserved.
+# Licensed under the Apache License, Version 2.0.
+# =============================================================================
+"""
+flouds_onnx.tasks
+~~~~~~~~~~~~~~~~~
+Inference driven by a version's serving config (flouds-platform ADR-031): the one
+implementation the runtimes serve with and flouds-models validates with.
+
+    from flouds_onnx.tasks import embed, rerank, classify, generate
+
+    vectors = embed(loaded, ["some text"], overrides={"chunk_size_tokens": 128})
+    scores = rerank(loaded, "query", ["passage 1", "passage 2"])
+    reply = generate(loaded, [{"role": "user", "content": "Hello"}])
+
+Each task takes a :class:`~flouds_onnx.runtime.loader.LoadedModel` (its ``serving``
+is used unless one is passed) and the request overrides, which must be allowed by
+the config's ``request_overrides`` (anything else raises :class:`OverrideError`).
+Tasks are synchronous and thread-safe: run them in a thread pool, not on an event loop.
+"""
+from flouds_onnx.tasks._common import OverrideError, TaskError, check_overrides
+from flouds_onnx.tasks.embed import EmbeddedChunk, Embedding, embed
+from flouds_onnx.tasks.generate import Generated, format_prompt, generate, generation_kwargs, to_messages
+from flouds_onnx.tasks.score import Classification, classify, rerank
+from flouds_onnx.tasks.text import clean_text, split_units
+
+__all__ = [
+    "Classification",
+    "EmbeddedChunk",
+    "Embedding",
+    "Generated",
+    "OverrideError",
+    "TaskError",
+    "check_overrides",
+    "classify",
+    "clean_text",
+    "embed",
+    "format_prompt",
+    "generate",
+    "generation_kwargs",
+    "rerank",
+    "split_units",
+    "to_messages",
+]

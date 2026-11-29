@@ -1,0 +1,126 @@
+# =============================================================================
+# Copyright (c) 2026 Goutam Malakar. All rights reserved.
+# Licensed under the Apache License, Version 2.0.
+# =============================================================================
+"""
+flouds_onnx.tasks.score
+~~~~~~~~~~~~~~~~~~~~~~~
+Cross-encoder scores (``ranker``) and class probabilities (``sc``), from the logits
+the serving config names: ``score.logit_index`` picks the score, ``score.activation``
+(none, sigmoid, softmax) turns logits into scores or probabilities. Inputs are
+truncated to ``tokenizer.max_tokens``; for a ranker the passage is cut before the query.
+
+Request overrides (D4): ``batch_size`` for a ranker, when the version allows it.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+import numpy as np
+
+from flouds_onnx.tasks._common import (
+    TaskError,
+    batches,
+    check_overrides,
+    encoder_feed,
+    prepare_tokenizer,
+    require_resolved,
+    run_encoder,
+    serving_for,
+)
+
+
+@dataclass(frozen=True)
+class Classification:
+    label: str
+    scores: Dict[str, float]
+
+
+def rerank(
+    loaded: Any,
+    query: str,
+    passages: Sequence[str],
+    *,
+    serving: Any = None,
+    overrides: Optional[Mapping[str, Any]] = None,
+) -> List[float]:
+    """One relevance score per passage, in the passages' order."""
+    config = serving_for(loaded, serving, ("ranker",))
+    require_resolved(config)
+    accepted = check_overrides(config, overrides)
+    if not passages:
+        return []
+    query = _case(config, query)
+    tokenizer = prepare_tokenizer(loaded, config)
+    batch_size = int(accepted.get("batch_size") or config.batch_size)
+    scores: List[float] = []
+    for batch in batches([_case(config, p) for p in passages], batch_size):
+        encoded = _encode_pairs(tokenizer, config, [query] * len(batch), batch)
+        logits = run_encoder(loaded, config, encoder_feed(config, encoded))
+        scores.extend(float(s) for s in _scores(logits, config.score))
+    return scores
+
+
+def classify(
+    loaded: Any,
+    texts: Sequence[str],
+    *,
+    serving: Any = None,
+    overrides: Optional[Mapping[str, Any]] = None,
+) -> List[Classification]:
+    """The label and per-label scores of each text."""
+    config = serving_for(loaded, serving, ("sc",))
+    require_resolved(config)
+    check_overrides(config, overrides)
+    tokenizer = prepare_tokenizer(loaded, config)
+    results: List[Classification] = []
+    for batch in batches([_case(config, t) for t in texts], config.batch_size):
+        encoded = tokenizer(batch, padding=True, truncation=True, max_length=config.tokenizer.max_tokens, return_tensors="np")
+        logits = np.asarray(run_encoder(loaded, config, encoder_feed(config, encoded)), dtype=np.float64)
+        if logits.ndim == 1:
+            logits = logits[:, None]
+        probs = _activate(logits, config.score.activation)
+        labels = list(config.labels) or [f"LABEL_{i}" for i in range(probs.shape[1])]
+        if len(labels) != probs.shape[1]:
+            raise TaskError(f"The model gives {probs.shape[1]} scores for {len(labels)} labels")
+        for row in probs:
+            scores = {label: float(value) for label, value in zip(labels, row)}
+            results.append(Classification(label=labels[int(np.argmax(row))], scores=scores))
+    return results
+
+
+def _case(config: Any, text: str) -> str:
+    text = str(text or "")
+    return text.lower() if config.tokenizer.lowercase else text
+
+
+def _encode_pairs(tokenizer: Any, config: Any, queries: List[str], passages: List[str]) -> Any:
+    kwargs: Dict[str, Any] = {"padding": True, "max_length": config.tokenizer.max_tokens, "return_tensors": "np"}
+    try:
+        return tokenizer(queries, passages, truncation="only_second", **kwargs)
+    except Exception:
+        # The query alone is longer than max_tokens: cut both.
+        return tokenizer(queries, passages, truncation="longest_first", **kwargs)
+
+
+def _activate(logits: np.ndarray, activation: str) -> np.ndarray:
+    if activation == "sigmoid":
+        return 1.0 / (1.0 + np.exp(-logits))
+    if activation == "softmax":
+        shifted = logits - logits.max(axis=-1, keepdims=True)
+        exp = np.exp(shifted)
+        return exp / exp.sum(axis=-1, keepdims=True)
+    return logits
+
+
+def _scores(logits: Any, score: Any) -> np.ndarray:
+    values = np.asarray(logits, dtype=np.float64)
+    if values.ndim == 1:
+        values = values[:, None]
+    if values.ndim != 2:
+        raise TaskError(f"A ranker output must be (batch, labels), not rank {values.ndim}")
+    index = score.logit_index
+    if not -values.shape[1] <= index < values.shape[1]:
+        raise TaskError(f"score.logit_index {index} is out of range for {values.shape[1]} logits")
+    return _activate(values, score.activation)[:, index]

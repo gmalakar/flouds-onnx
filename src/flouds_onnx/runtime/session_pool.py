@@ -9,11 +9,13 @@ Thread-safe LRU caches for loaded ONNX Runtime sessions.
 
 Two caches:
   _encoder_cache  — ort.InferenceSession      (fe, sc, ranker, decoder-only llm)
-  _seq2seq_cache  — ORTModelForSeq2SeqLM      (s2s, seq2seq llm)
+  _seq2seq_cache  — ORTModelForSeq2SeqLM      (s2s, seq2seq llm) and
+                    ORTModelForCausalLM       (decoder llm)
 
 Cache keys:
-  encoder : "<abs_model_dir>#<provider>"
+  encoder : "<abs_model_dir>#<provider>" (+ "#<onnx_file>" when the serving config names it)
   seq2seq : "<abs_model_dir>#seq2seq#<provider>"
+  causal  : "<abs_model_dir>#causal#<provider>"
 
 Double-checked locking per key prevents duplicate loads under concurrency.
 """
@@ -27,6 +29,7 @@ from typing import Any, Optional
 import onnxruntime as ort
 
 from flouds_onnx.config.model_config import ModelConfig
+from flouds_onnx.runtime.ort_causal import OrtCausalLMLoader
 from flouds_onnx.runtime.ort_seq2seq import OrtSeq2SeqLoader
 from flouds_onnx.runtime.ort_session import OrtInferenceSessionLoader
 from flouds_onnx.utils.concurrent_dict import ConcurrentDict
@@ -53,8 +56,14 @@ class SessionPool:
         self._load_locks: dict[str, threading.Lock] = {}
         self._lock_registry = threading.Lock()
 
-    def get_or_load_encoder(self, model_dir: str, config: ModelConfig, provider: str = "CPUExecutionProvider") -> ort.InferenceSession:
-        key = self._enc_key(model_dir, provider)
+    def get_or_load_encoder(
+        self,
+        model_dir: str,
+        config: ModelConfig,
+        provider: str = "CPUExecutionProvider",
+        onnx_file: Optional[str] = None,
+    ) -> ort.InferenceSession:
+        key = self._enc_key(model_dir, provider) + (f"#{onnx_file}" if onnx_file else "")
         cached = self._encoder_cache.get(key)
         if cached is not None:
             log.debug("session_pool: encoder HIT — %s", key)
@@ -71,6 +80,7 @@ class SessionPool:
                 strict_provider=self._strict_provider,
                 intra_op_num_threads=self._intra_op_num_threads,
                 inter_op_num_threads=self._inter_op_num_threads,
+                onnx_file=onnx_file,
             )
             self._encoder_cache.put(key, session)
             return session
@@ -87,6 +97,19 @@ class SessionPool:
                 return cached
             log.debug("session_pool: seq2seq MISS — loading %s", key)
             model = OrtSeq2SeqLoader.load(model_dir, config, provider, strict_provider=self._strict_provider)
+            self._seq2seq_cache.put(key, model)
+            return model
+
+    def get_or_load_causal(self, model_dir: str, provider: str = "CPUExecutionProvider") -> Any:
+        key = f"{self._norm(model_dir)}#causal#{provider}"
+        cached = self._seq2seq_cache.get(key)
+        if cached is not None:
+            return cached
+        with self._load_lock(key):
+            cached = self._seq2seq_cache.get(key)
+            if cached is not None:
+                return cached
+            model = OrtCausalLMLoader.load(model_dir, provider, strict_provider=self._strict_provider)
             self._seq2seq_cache.put(key, model)
             return model
 
