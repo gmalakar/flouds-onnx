@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flouds-onnx"
-version = "3.0.0rc1"
+version = "3.0.0rc2"
 description = "Ollama-style ONNX model store and runtime - pull, cache, and serve ORT sessions"
 readme = { file = "README.md", content-type = "text/markdown" }
 keywords = ["onnx", "onnxruntime", "model-serving", "huggingface", "inference", "flouds", "flouds-onnx"]

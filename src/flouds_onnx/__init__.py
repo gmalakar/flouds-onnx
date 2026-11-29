@@ -40,7 +40,7 @@ from flouds_onnx.runtime.loader import LoadedModel
 from flouds_onnx.runtime.strategy import SessionStrategy
 from flouds_onnx.store.manifest import ModelManifest
 
-__version__ = "3.0.0rc1"
+__version__ = "3.0.0rc2"
 __all__ = [
     # Primary API
     "create_model",

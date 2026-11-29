@@ -7,6 +7,10 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.0.0rc2] - 2026-11-29
+
+Second pre-release of 3.0.0 (branch `releases/3.0.0`; flouds-platform ADR-031 P4): the shared inference layer the Flouds runtimes and flouds-models validation run on. Install it explicitly (`pip install flouds-onnx==3.0.0rc2`). It still only adds; `ModelConfig` and the legacy helpers go in 3.0.0.
+
 ### Added
 
 - `flouds_onnx.tasks`: inference driven by a version's serving config (flouds-platform ADR-031), the one implementation the runtimes serve with and flouds-models validates with. Synchronous and thread-safe; run them in a thread pool.
