@@ -423,3 +423,7 @@ def test_loader_applies_serving_json_at_the_store_root(tmp_path):
     [result] = embed(loaded, ["hello"])
     assert np.allclose(result.vector, [VOCAB.index("hello") * s for s in SCALE])
     assert loaded.thread_tokenizer() is not None
+    override = loader.load_model("tiny", "fe", serving=_fe(onnx_file="encoder.onnx", pooling="max").model_dump())
+    assert override.serving.pooling == "max"
+    [maxed] = embed(override, ["hello world"])
+    assert np.allclose(maxed.vector, [VOCAB.index("world") * s for s in SCALE])

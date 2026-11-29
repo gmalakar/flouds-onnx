@@ -59,8 +59,10 @@ class FloudsOnnxClient:
     ) -> LoadedModel:
         return self._loader.create_model(model_name, model_for, task=task, force_pull=force_pull, config=config, **kwargs)
 
-    def load_model(self, model_name: str, model_for: str = "fe") -> LoadedModel:
-        return self._loader.load_model(model_name, model_for)
+    def load_model(self, model_name: str, model_for: str = "fe", serving: Any = None) -> LoadedModel:
+        """Load a model already on disk; *serving* (a serving config) replaces the one in
+        ``serving.json``, e.g. to validate a version before its config is frozen."""
+        return self._loader.load_model(model_name, model_for, serving=serving)
 
     def reload(self, model_name: str, model_for: str = "fe") -> LoadedModel:
         return self._loader.reload(model_name, model_for)

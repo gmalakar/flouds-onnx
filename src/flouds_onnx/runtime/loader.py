@@ -162,14 +162,16 @@ class ModelLoader:
         )
         return self._build(manifest)
 
-    def load_model(self, model_name: str, model_for: str = "fe") -> LoadedModel:
-        """Load a model already on disk. No auto-pull. Raises ModelNotFoundError if absent."""
+    def load_model(self, model_name: str, model_for: str = "fe", serving: Any = None) -> LoadedModel:
+        """Load a model already on disk. No auto-pull. Raises ModelNotFoundError if absent.
+
+        *serving* (a serving config, or its dict) is used instead of ``serving.json``."""
         if not self._registry.exists(model_name, model_for):
             raise ModelNotFoundError(f"Model '{model_name}' (model_for={model_for}) not in local store. " "Use create_model() to auto-pull.")
         manifest = self._registry.get_manifest(model_name, model_for)
         if manifest is None:
             raise ModelNotFoundError(f"Manifest for '{model_name}' (model_for={model_for}) could not be read.")
-        return self._build(manifest)
+        return self._build(manifest, serving=serving)
 
     def reload(self, model_name: str, model_for: str = "fe") -> LoadedModel:
         """Evict session from RAM and re-load from disk (hot-reload)."""
@@ -207,11 +209,14 @@ class ModelLoader:
             return None
         return parse_serving(path.read_text(encoding="utf-8"))
 
-    def _build(self, manifest: ModelManifest) -> LoadedModel:
+    def _build(self, manifest: ModelManifest, serving: Any = None) -> LoadedModel:
         config = manifest.config or ModelConfig(model_name=manifest.model_name, model_for=manifest.model_for)
-        serving = self.read_serving()
-        if serving is not None and serving.kind != manifest.model_for:
-            serving = None  # the store root holds another kind's version
+        if serving is None:
+            serving = self.read_serving()
+            if serving is not None and serving.kind != manifest.model_for:
+                serving = None  # the store root holds another kind's version
+        elif isinstance(serving, (dict, str, bytes)):
+            serving = parse_serving(serving)
         strategy = strategy_for_serving(serving) if serving is not None else resolve_strategy(config)
         model_dir = self._registry.model_dir_path(manifest.model_name, manifest.model_for)
         provider = self._settings.session_provider
