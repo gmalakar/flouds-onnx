@@ -83,41 +83,77 @@ class TestSchemas:
 
 
 class TestDefaults:
-    def test_embedding_defaults_come_from_the_model_config(self):
-        config = default_serving(
-            "fe",
-            model_config={
-                "max_length": 1024,
-                "pooling_strategy": "first",
-                "normalize": False,
-                "lowercase": True,
-                "chunk_logic": "fixed",
-                "chunk_overlap": 2,
-                "encoder_onnx_model": "model.onnx",
-            },
-            hf_config={"hidden_size": 384, "max_position_embeddings": 512},
-        )
-        assert config.tokenizer.max_tokens == 512  # capped by the model's positions
-        assert config.pooling == "cls" and config.normalize is False
-        assert config.tokenizer.lowercase is True and config.dimension == 384
-        assert config.chunking.strategy == "token" and config.chunking.overlap_tokens == 2
-        assert config.request_overrides["chunk_size_tokens"].max == 512
+    def test_embedding_defaults_come_from_the_hf_config(self):
+        config = default_serving("fe", hf_config={"hidden_size": 384, "max_position_embeddings": 128})
+        assert config.tokenizer.max_tokens == 128  # 256 capped by the model's positions
+        assert config.pooling == "mean" and config.normalize is True
+        assert config.tokenizer.lowercase is False and config.tokenizer.legacy is False
+        assert config.dimension == 384 and config.onnx_file == "model.onnx"
+        assert config.chunking.strategy == "sentence" and config.chunking.overlap_tokens == 0
+        assert config.request_overrides["chunk_size_tokens"].max == 128
         assert not config.resolved
+        assert default_serving("fe").tokenizer.max_tokens == 256
 
     def test_ranker_classifier_and_generators(self):
         ranker = default_serving("ranker", hf_config={"num_labels": 1})
         assert ranker.score.logit_index == 0 and ranker.tokenizer.max_tokens == 512
-        sc = default_serving("sc", hf_config={"id2label": {"1": "pos", "0": "neg"}})
-        assert sc.labels == ["neg", "pos"] and sc.score.activation == "softmax"
-        s2s = default_serving("s2s", model_config={"prepend_text": "summarize: ", "num_beams": 4})
-        assert s2s.prompt_prefix == "summarize: " and s2s.generation.num_beams == 4
-        llm = default_serving("llm", model_config={"extra": {"use_seq2seqlm": True}})
+        assert default_serving("ranker", hf_config={"num_labels": 2}).score.logit_index == -1
+        sc = default_serving("sc", hf_config={"id2label": {"1": "pos", "0": "neg"}, "max_position_embeddings": 128})
+        assert sc.labels == ["neg", "pos"] and sc.score.activation == "softmax" and sc.tokenizer.max_tokens == 128
+        s2s = default_serving("s2s")
+        assert s2s.prompt_prefix == "" and s2s.generation.num_beams == 1 and s2s.generation.max_new_tokens == 256
+        assert s2s.request_overrides["max_new_tokens"].max == 256
+        llm = default_serving("llm", hf_config={"is_encoder_decoder": True})
         assert isinstance(llm, LlmServing) and llm.strategy == "seq2seq"
         assert default_serving("llm").strategy == "decoder"
         bundle = default_serving("docling", bundle=["b", "a"])
         assert bundle.bundle == ["a", "b"]
         with pytest.raises(ValueError):
             default_serving("vlm")
+
+
+class TestDefaultOverrides:
+    def test_overrides_are_merged_field_by_field(self):
+        config = default_serving(
+            "fe",
+            hf_config={"hidden_size": 384, "max_position_embeddings": 512},
+            overrides={"tokenizer": {"max_tokens": 128}, "pooling": "cls", "cleanup": {"remove_emojis": True}},
+        )
+        assert config.pooling == "cls" and config.tokenizer.max_tokens == 128
+        assert config.tokenizer.truncation == "right", "the other tokenizer fields keep their defaults"
+        assert config.cleanup.remove_emojis is True and config.cleanup.nfkc is True
+        assert config.dimension == 384 and config.normalize is True
+
+    def test_request_override_bounds_follow_the_new_limits(self):
+        fe = default_serving("fe", overrides={"tokenizer": {"max_tokens": 128}})
+        assert fe.request_overrides["chunk_size_tokens"].max == 128
+        s2s = default_serving("s2s", overrides={"generation": {"max_new_tokens": 64}})
+        assert s2s.request_overrides["max_new_tokens"].max == 64
+        assert s2s.request_overrides["temperature"].max == 2.0
+        llm = default_serving("llm", overrides={"generation": {"max_new_tokens": 1024}})
+        assert llm.request_overrides["max_new_tokens"].max == 1024
+
+    def test_explicit_request_overrides_are_kept(self):
+        config = default_serving("fe", overrides={"tokenizer": {"max_tokens": 128}, "request_overrides": {"output_dimension": {"choices": [64]}}})
+        assert set(config.request_overrides) == {"output_dimension"}
+        assert default_serving("ranker", overrides={"request_overrides": {}}).request_overrides == {}
+
+    def test_unknown_fields_wrong_kinds_and_bad_values_are_refused(self):
+        with pytest.raises(ValidationError):
+            default_serving("fe", overrides={"pooling_strategy": "cls"})
+        with pytest.raises(ValidationError):
+            default_serving("fe", overrides={"tokenizer": {"max_length": 128}})
+        with pytest.raises(ValidationError):
+            default_serving("fe", overrides={"kind": "ranker"})
+        with pytest.raises(ValidationError):
+            default_serving("llm", overrides={"strategy": "beam"})
+        with pytest.raises(ValidationError):
+            default_serving("sc", overrides={"request_overrides": {"max_new_tokens": {"max": 5}}})
+
+    def test_the_result_round_trips_through_parse_serving(self):
+        config = default_serving("s2s", overrides={"prompt_prefix": "summarize: ", "generation": {"num_beams": 4}})
+        assert parse_serving(config.model_dump(mode="json")) == config
+        assert config.prompt_prefix == "summarize: " and config.generation.num_beams == 4
 
 
 class TestResolve:

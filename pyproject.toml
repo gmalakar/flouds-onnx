@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "flouds-onnx"
 version = "3.0.0rc2"
-description = "Ollama-style ONNX model store and runtime - pull, cache, and serve ORT sessions"
+description = "ONNX Runtime inference for model versions prepared by flouds-models"
 readme = { file = "README.md", content-type = "text/markdown" }
 keywords = ["onnx", "onnxruntime", "model-serving", "huggingface", "inference", "flouds", "flouds-onnx"]
 requires-python = ">=3.11,<3.15"
@@ -46,12 +46,10 @@ dependencies = [
 # seq2seq export needs. flouds-onnx relies on all three.
 export = ["flouds-model-exporter>=2.0.2,<3"]
 seq2seq = ["optimum[onnxruntime]>=1.22.0"]
-server = ["fastapi>=0.110.0,<1.0", "uvicorn[standard]>=0.29.0,<1.0"]
 dev = [
     "pytest>=7.0.0",
     "pytest-mock>=3.12.0",
     "pytest-cov>=5.0.0",
-    "httpx>=0.27.0",
     "pre-commit==4.7.0",
     "black==25.12.0",
     "isort==6.1.0",
@@ -63,16 +61,13 @@ dev = [
     "bandit==1.9.4",
     "pbr",
 ]
-all = ["flouds-onnx[export,seq2seq,server]"]
+all = ["flouds-onnx[export,seq2seq]"]
 
 [project.urls]
 Homepage = "https://github.com/gmalakar/flouds-onnx"
 Repository = "https://github.com/gmalakar/flouds-onnx"
 Changelog = "https://github.com/gmalakar/flouds-onnx/blob/main/CHANGELOG.md"
 Issues = "https://github.com/gmalakar/flouds-onnx/issues"
-
-[project.scripts]
-flouds-onnx = "flouds_onnx.cli.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -115,7 +110,7 @@ line_length = 150
 [tool.mypy]
 # 3.12: the stubs of numpy 2.5 use `type` statements, which mypy parses only from 3.12
 python_version = "3.12"
-exclude = "(tests/|examples/|tools/|scripts/|setup_dev)"
+exclude = "(tests/|examples/|tools/|setup_dev)"
 ignore_missing_imports = true
 follow_imports = "skip"
 no_implicit_optional = true

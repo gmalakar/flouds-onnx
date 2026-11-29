@@ -9,11 +9,11 @@ import pickle
 
 import pytest
 
-from flouds_onnx.exceptions import ExporterNotInstalledError, FloudsOnnxError, InvalidModelReferenceError, ModelNotFoundError
+from flouds_onnx.exceptions import ExporterNotInstalledError, FloudsOnnxError, InvalidModelReferenceError, ModelLoadError
 
 CASES = [
     FloudsOnnxError("base failure", detail="more context"),
-    ModelNotFoundError("model missing", detail="looked in /store"),
+    ModelLoadError("version missing", detail="looked in /models"),
     InvalidModelReferenceError("bad name"),
     ExporterNotInstalledError(),
 ]

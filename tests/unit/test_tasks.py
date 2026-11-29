@@ -86,7 +86,6 @@ def _loaded(tmp_path, session, serving, kind):
         model_name="tiny",
         model_for=kind,
         model_dir=str(tmp_path),
-        config=None,  # type: ignore[arg-type]
         tokenizer=tokenizer,
         session_strategy=SessionStrategy.ORT_INFERENCE_SESSION,
         session=session,
@@ -388,31 +387,29 @@ def test_format_prompt_plain_prefix_and_template(tmp_path):
     assert format_prompt(tokenizer, templated, chat) == "<system>be brief<user>a<assistant>"
 
 
-# ---------------------------------------------------------------- loader + serving.json
+# ---------------------------------------------------------------- load_version + serving.json
 
 
-def test_loader_applies_serving_json_at_the_store_root(tmp_path):
-    from flouds_onnx import FloudsOnnxSettings, ModelConfig, ModelManifest
-    from flouds_onnx.runtime.loader import ModelLoader
+def test_load_version_applies_serving_json(tmp_path):
+    from flouds_onnx import ModelManifest, load_version
     from flouds_onnx.serving import write_serving
 
     root = tmp_path / "version"
     folder = root / "fe" / "tiny"
     _tokenizer(folder)
     (folder / "encoder.onnx").write_bytes(tiny_graphs.encoder(use_mask=False))
-    manifest = ModelManifest(model_name="tiny", model_for="fe", folder="tiny", config=ModelConfig(model_name="tiny", model_for="fe"))
+    manifest = ModelManifest(model_name="tiny", model_for="fe", folder="tiny")
     manifest.scan_onnx_files(str(folder))
     manifest.save(str(folder))
     write_serving(root, _fe(onnx_file="encoder.onnx"))
 
-    loader = ModelLoader(FloudsOnnxSettings(home_dir=tmp_path / "home", onnx_path=root, allow_export=False))
-    loaded = loader.load_model("tiny", "fe")
+    loaded = load_version(root)
     assert loaded.serving is not None and loaded.serving.onnx_file == "encoder.onnx"
     assert loaded.session_strategy == SessionStrategy.ORT_INFERENCE_SESSION
     [result] = embed(loaded, ["hello"])
     assert np.allclose(result.vector, [VOCAB.index("hello") * s for s in SCALE])
     assert loaded.thread_tokenizer() is not None
-    override = loader.load_model("tiny", "fe", serving=_fe(onnx_file="encoder.onnx", pooling="max").model_dump())
+    override = load_version(root, serving=_fe(onnx_file="encoder.onnx", pooling="max").model_dump())
     assert override.serving.pooling == "max"
     [maxed] = embed(override, ["hello world"])
     assert np.allclose(maxed.vector, [VOCAB.index("world") * s for s in SCALE])

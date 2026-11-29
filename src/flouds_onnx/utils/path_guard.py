@@ -5,9 +5,9 @@
 """
 Path safety helpers.
 
-Model names and model types arrive from callers (and, through the optional HTTP
-server, from the network) and are turned into directories that are created, read and
-deleted. Everything that builds such a path goes through this module.
+Model names and model types arrive from callers and are turned into folders that are
+created and written; file names from a serving config are read from a model folder.
+Everything that builds such a path goes through this module.
 """
 from __future__ import annotations
 

@@ -11,7 +11,7 @@ python -m venv .venv
 # source .venv/bin/activate     # Linux / macOS
 
 # 2. Install in editable mode with the development and optional extras
-pip install -e ".[dev,export,seq2seq,server]"
+pip install -e ".[dev,export,seq2seq]"
 
 # 3. Install pre-commit hooks (REQUIRED — hooks run on every commit)
 pre-commit install
@@ -40,7 +40,7 @@ pytest -m integration -v            # integration tests (requires HF access)
 - [ ] `pre-commit run --all-files` passes
 - [ ] `pytest tests/unit/ -q` passes
 - [ ] New behaviour has tests, and coverage stays at or above 85%
-- [ ] Anything that turns a model name or type into a path goes through `ModelRegistry._model_dir`
+- [ ] Anything that turns a model name, type or file name into a path goes through `flouds_onnx.utils.path_guard`
 - [ ] `CHANGELOG.md` updated
 - [ ] No `sentence-transformers` added to dependencies
 - [ ] Dependency changes are made in `pyproject.toml`, the only place they are listed
@@ -49,7 +49,7 @@ pytest -m integration -v            # integration tests (requires HF access)
 
 - Do **not** install `sentence-transformers` — always pass `library="transformers"` explicitly
 - `flouds-model-exporter` must stay in `[export]` optional dep only
-- Export options should be passed explicitly through Python/API/CLI calls.
+- Export options should be passed explicitly to `export_model`.
 - Use `HUGGINGFACE_HUB_TOKEN` for private or gated Hugging Face models.
 
 ## Reporting issues

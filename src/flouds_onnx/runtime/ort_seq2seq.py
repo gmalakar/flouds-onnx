@@ -5,57 +5,63 @@
 """
 flouds_onnx.runtime.ort_seq2seq
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Loads an ORTModelForSeq2SeqLM from a local model directory.
-Used for: s2s models (T5, BART, mT5) and llm with use_seq2seqlm=True.
-
-Mirrors BaseNLPService._get_seq2seq_model():
-  - ORTModelForSeq2SeqLM.from_pretrained(path, local_files_only=True)
-  - Applies _supports_cache_class=False compatibility patch for optimum
-    version differences (same pattern as the original service).
+Loads optimum's ORTModelForSeq2SeqLM (``s2s`` and seq2seq ``llm`` versions, without the
+KV cache) and ORTModelForCausalLM (decoder ``llm`` versions; optimum uses the KV cache
+when the export has one) from a local model folder. Needs the ``seq2seq`` extra.
 """
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Dict
 
-from flouds_onnx.config.model_config import ModelConfig
 from flouds_onnx.exceptions import ModelLoadError, OptimumNotInstalledError
+from flouds_onnx.runtime.execution import CPU_PROVIDER, ExecutionSettings
 
 log = logging.getLogger(__name__)
 
 
-class OrtSeq2SeqLoader:
+def _load_kwargs(execution: ExecutionSettings) -> Dict[str, Any]:
+    kwargs: Dict[str, Any] = {"local_files_only": True}
+    provider = execution.resolved_provider()
+    if provider != CPU_PROVIDER:
+        # Optimum's own default is CPU; only name the provider when it differs.
+        kwargs["provider"] = provider
+    options = execution.session_options()
+    if options is not None:
+        kwargs["session_options"] = options
+    return kwargs
 
-    @staticmethod
-    def load(model_dir: str, config: ModelConfig, provider: str = "CPUExecutionProvider", *, strict_provider: bool = False) -> Any:
-        """
-        Returns an ORTModelForSeq2SeqLM instance.
-        Raises OptimumNotInstalledError or ModelLoadError.
-        """
-        try:
-            from optimum.onnxruntime import ORTModelForSeq2SeqLM
-        except ImportError as exc:
-            raise OptimumNotInstalledError() from exc
 
-        use_cache = bool(config.use_cache) if config.use_cache is not None else False
-        log.debug("OrtSeq2SeqLoader: loading '%s' use_cache=%s", model_dir, use_cache)
+def load_seq2seq(model_dir: str, execution: ExecutionSettings) -> Any:
+    """An ORTModelForSeq2SeqLM (``use_cache=False``). Raises OptimumNotInstalledError or ModelLoadError."""
+    try:
+        from optimum.onnxruntime import ORTModelForSeq2SeqLM
+    except ImportError as exc:
+        raise OptimumNotInstalledError() from exc
 
-        from flouds_onnx.runtime.ort_session import resolve_provider
+    kwargs = {"use_cache": False, **_load_kwargs(execution)}
+    try:
+        model = ORTModelForSeq2SeqLM.from_pretrained(model_dir, **kwargs)
+    except Exception as exc:
+        raise ModelLoadError(f"ORTModelForSeq2SeqLM failed for '{model_dir}'", detail=str(exc)) from exc
 
-        resolved_provider = resolve_provider(provider, strict_provider)
-        kwargs: dict[str, Any] = {"use_cache": use_cache, "local_files_only": True}
-        if resolved_provider != "CPUExecutionProvider":
-            # Optimum's own default is CPU; only name the provider when it differs.
-            kwargs["provider"] = resolved_provider
+    # Compatibility patch: absent in some optimum builds.
+    if not hasattr(model, "_supports_cache_class"):
+        model._supports_cache_class = False
+    log.info("ort_seq2seq: seq2seq model ready - %s", model_dir)
+    return model
 
-        try:
-            model = ORTModelForSeq2SeqLM.from_pretrained(model_dir, **kwargs)
-        except Exception as exc:
-            raise ModelLoadError(f"ORTModelForSeq2SeqLM failed for '{model_dir}'", detail=str(exc)) from exc
 
-        # Compatibility patch — absent in some older optimum builds
-        if not hasattr(model, "_supports_cache_class"):
-            model._supports_cache_class = False
+def load_causal(model_dir: str, execution: ExecutionSettings) -> Any:
+    """An ORTModelForCausalLM. Raises OptimumNotInstalledError or ModelLoadError."""
+    try:
+        from optimum.onnxruntime import ORTModelForCausalLM
+    except ImportError as exc:
+        raise OptimumNotInstalledError() from exc
 
-        log.info("OrtSeq2SeqLoader: seq2seq model ready — %s", model_dir)
-        return model
+    try:
+        model = ORTModelForCausalLM.from_pretrained(model_dir, **_load_kwargs(execution))
+    except Exception as exc:
+        raise ModelLoadError(f"ORTModelForCausalLM failed for '{model_dir}'", detail=str(exc)) from exc
+    log.info("ort_seq2seq: decoder model ready - %s", model_dir)
+    return model

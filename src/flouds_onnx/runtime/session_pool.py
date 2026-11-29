@@ -5,156 +5,103 @@
 """
 flouds_onnx.runtime.session_pool
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Thread-safe LRU caches for loaded ONNX Runtime sessions.
+Thread-safe LRU caches for loaded sessions.
 
 Two caches:
-  _encoder_cache  — ort.InferenceSession      (fe, sc, ranker, decoder-only llm)
-  _seq2seq_cache  — ORTModelForSeq2SeqLM      (s2s, seq2seq llm) and
-                    ORTModelForCausalLM       (decoder llm)
+  encoders   - ort.InferenceSession   (fe, ranker, sc)
+  generators - ORTModelForSeq2SeqLM   (s2s, seq2seq llm) and
+               ORTModelForCausalLM    (decoder llm)
 
-Cache keys:
-  encoder : "<abs_model_dir>#<provider>" (+ "#<onnx_file>" when the serving config names it)
-  seq2seq : "<abs_model_dir>#seq2seq#<provider>"
-  causal  : "<abs_model_dir>#causal#<provider>"
-
-Double-checked locking per key prevents duplicate loads under concurrency.
+Cache keys start with the normalised model folder followed by "#", then what else
+decides the session: the strategy, the execution settings (provider, thread limits)
+and, for encoders, the ONNX file. Double-checked locking per key prevents duplicate
+loads under concurrency.
 """
 from __future__ import annotations
 
 import logging
 import os
 import threading
-from typing import Any, Optional
+from typing import Any, Callable, Dict
 
 import onnxruntime as ort
 
-from flouds_onnx.config.model_config import ModelConfig
-from flouds_onnx.runtime.ort_causal import OrtCausalLMLoader
-from flouds_onnx.runtime.ort_seq2seq import OrtSeq2SeqLoader
-from flouds_onnx.runtime.ort_session import OrtInferenceSessionLoader
+from flouds_onnx.runtime.execution import ExecutionSettings
+from flouds_onnx.runtime.ort_seq2seq import load_causal, load_seq2seq
+from flouds_onnx.runtime.ort_session import load_inference_session
 from flouds_onnx.utils.concurrent_dict import ConcurrentDict
 
 log = logging.getLogger(__name__)
 
+ENCODER_CACHE_MAX = 8
+GENERATOR_CACHE_MAX = 4
+
+
+def normalize_dir(path: Any) -> str:
+    return os.path.realpath(os.path.abspath(str(path)))
+
 
 class SessionPool:
 
-    def __init__(
-        self,
-        encoder_max: int = 5,
-        seq2seq_max: int = 3,
-        *,
-        strict_provider: bool = False,
-        intra_op_num_threads: Optional[int] = None,
-        inter_op_num_threads: Optional[int] = None,
-    ) -> None:
-        self._strict_provider = strict_provider
-        self._intra_op_num_threads = intra_op_num_threads
-        self._inter_op_num_threads = inter_op_num_threads
-        self._encoder_cache: ConcurrentDict[ort.InferenceSession] = ConcurrentDict("encoders", encoder_max)
-        self._seq2seq_cache: ConcurrentDict[Any] = ConcurrentDict("seq2seq", seq2seq_max)
-        self._load_locks: dict[str, threading.Lock] = {}
+    def __init__(self, encoder_max: int = ENCODER_CACHE_MAX, generator_max: int = GENERATOR_CACHE_MAX) -> None:
+        self._encoders: ConcurrentDict[ort.InferenceSession] = ConcurrentDict("encoders", encoder_max)
+        self._generators: ConcurrentDict[Any] = ConcurrentDict("generators", generator_max)
+        self._load_locks: Dict[str, threading.Lock] = {}
         self._lock_registry = threading.Lock()
 
-    def get_or_load_encoder(
-        self,
-        model_dir: str,
-        config: ModelConfig,
-        provider: str = "CPUExecutionProvider",
-        onnx_file: Optional[str] = None,
-    ) -> ort.InferenceSession:
-        key = self._enc_key(model_dir, provider) + (f"#{onnx_file}" if onnx_file else "")
-        cached = self._encoder_cache.get(key)
-        if cached is not None:
-            log.debug("session_pool: encoder HIT — %s", key)
-            return cached
-        with self._load_lock(key):
-            cached = self._encoder_cache.get(key)
-            if cached is not None:
-                return cached
-            log.debug("session_pool: encoder MISS — loading %s", key)
-            session = OrtInferenceSessionLoader.load(
-                model_dir,
-                config,
-                provider,
-                strict_provider=self._strict_provider,
-                intra_op_num_threads=self._intra_op_num_threads,
-                inter_op_num_threads=self._inter_op_num_threads,
-                onnx_file=onnx_file,
-            )
-            self._encoder_cache.put(key, session)
-            return session
+    def get_or_load_encoder(self, model_dir: str, onnx_file: str, execution: ExecutionSettings) -> ort.InferenceSession:
+        key = f"{normalize_dir(model_dir)}#encoder#{execution.cache_key()}#{onnx_file}"
+        return self._get_or_load(self._encoders, key, lambda: load_inference_session(model_dir, onnx_file, execution))
 
-    def get_or_load_seq2seq(self, model_dir: str, config: ModelConfig, provider: str = "CPUExecutionProvider") -> Any:
-        key = self._seq2seq_key(model_dir, provider)
-        cached = self._seq2seq_cache.get(key)
-        if cached is not None:
-            log.debug("session_pool: seq2seq HIT — %s", key)
-            return cached
-        with self._load_lock(key):
-            cached = self._seq2seq_cache.get(key)
-            if cached is not None:
-                return cached
-            log.debug("session_pool: seq2seq MISS — loading %s", key)
-            model = OrtSeq2SeqLoader.load(model_dir, config, provider, strict_provider=self._strict_provider)
-            self._seq2seq_cache.put(key, model)
-            return model
+    def get_or_load_seq2seq(self, model_dir: str, execution: ExecutionSettings) -> Any:
+        key = f"{normalize_dir(model_dir)}#seq2seq#{execution.cache_key()}"
+        return self._get_or_load(self._generators, key, lambda: load_seq2seq(model_dir, execution))
 
-    def get_or_load_causal(self, model_dir: str, provider: str = "CPUExecutionProvider") -> Any:
-        key = f"{self._norm(model_dir)}#causal#{provider}"
-        cached = self._seq2seq_cache.get(key)
-        if cached is not None:
-            return cached
-        with self._load_lock(key):
-            cached = self._seq2seq_cache.get(key)
-            if cached is not None:
-                return cached
-            model = OrtCausalLMLoader.load(model_dir, provider, strict_provider=self._strict_provider)
-            self._seq2seq_cache.put(key, model)
-            return model
+    def get_or_load_causal(self, model_dir: str, execution: ExecutionSettings) -> Any:
+        key = f"{normalize_dir(model_dir)}#causal#{execution.cache_key()}"
+        return self._get_or_load(self._generators, key, lambda: load_causal(model_dir, execution))
 
     def evict(self, model_dir: str) -> int:
-        """Evict all cached sessions for *model_dir*. Returns count removed."""
-        abs_dir = self._norm(model_dir)
-        # Keys are "<dir>#<suffix>". Matching on "<dir>#" keeps "all-MiniLM-L6" from
-        # also evicting "all-MiniLM-L6-v2".
-        prefix = self._dir_prefix(model_dir)
-        total = 0
-        total += self._encoder_cache.remove_prefix(prefix)
-        total += self._seq2seq_cache.remove_prefix(prefix)
-        if total:
-            log.info("session_pool: evicted %d session(s) for '%s'", total, abs_dir)
-        return total
+        """Evict every cached session of exactly *model_dir*. Returns the count removed."""
+        # "<dir>#" keeps "all-MiniLM-L6" from also evicting "all-MiniLM-L6-v2".
+        return self._evict_prefix(normalize_dir(model_dir) + "#")
+
+    def evict_under(self, root: Any) -> int:
+        """Evict every cached session of a model folder below *root*. Returns the count removed."""
+        return self._evict_prefix(normalize_dir(root) + os.sep)
 
     def contains(self, model_dir: str) -> bool:
-        """True if any session for exactly *model_dir* is cached."""
-        prefix = self._dir_prefix(model_dir)
-        return any(key.startswith(prefix) for cache in (self._encoder_cache, self._seq2seq_cache) for key in cache.keys())
+        """True if any session of exactly *model_dir* is cached."""
+        prefix = normalize_dir(model_dir) + "#"
+        return any(key.startswith(prefix) for cache in (self._encoders, self._generators) for key in cache.keys())
 
     def stats(self) -> dict:
-        return {
-            "encoder": self._encoder_cache.stats(),
-            "seq2seq": self._seq2seq_cache.stats(),
-        }
+        return {"encoder": self._encoders.stats(), "generator": self._generators.stats()}
+
+    def clear(self) -> int:
+        return self._encoders.clear() + self._generators.clear()
+
+    def _evict_prefix(self, prefix: str) -> int:
+        total = self._encoders.remove_prefix(prefix) + self._generators.remove_prefix(prefix)
+        if total:
+            log.info("session_pool: evicted %d session(s) under '%s'", total, prefix)
+        return total
+
+    def _get_or_load(self, cache: ConcurrentDict[Any], key: str, load: Callable[[], Any]) -> Any:
+        cached = cache.get(key)
+        if cached is not None:
+            return cached
+        with self._load_lock(key):
+            cached = cache.get(key)
+            if cached is not None:
+                return cached
+            log.debug("session_pool: MISS - loading %s", key)
+            value = load()
+            cache.put(key, value)
+            return value
 
     def _load_lock(self, key: str) -> threading.Lock:
         with self._lock_registry:
             if key not in self._load_locks:
                 self._load_locks[key] = threading.Lock()
             return self._load_locks[key]
-
-    @staticmethod
-    def _norm(path: str) -> str:
-        return os.path.realpath(os.path.abspath(path))
-
-    @classmethod
-    def _dir_prefix(cls, model_dir: str) -> str:
-        return f"{cls._norm(model_dir)}#"
-
-    @classmethod
-    def _enc_key(cls, model_dir: str, provider: str) -> str:
-        return f"{cls._norm(model_dir)}#{provider}"
-
-    @classmethod
-    def _seq2seq_key(cls, model_dir: str, provider: str = "CPUExecutionProvider") -> str:
-        return f"{cls._norm(model_dir)}#seq2seq#{provider}"

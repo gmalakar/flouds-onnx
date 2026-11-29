@@ -3,16 +3,14 @@
 # Licensed under the Apache License, Version 2.0.
 # =============================================================================
 """flouds-onnx with flouds-model-exporter 2.0: the exporter's errors become flouds-onnx
-errors, the revision reaches the exporter and the manifest, and the HTTP server answers
-each new error with its own status."""
-import os
+errors and the revision reaches the exporter."""
 import sys
 import types
 
 import pytest
 
 from flouds_onnx.config.export_options import ExportOptions
-from flouds_onnx.exceptions import ExportError, ExportInProgressError, InvalidModelReferenceError, RemoteCodeRequiredError, RevisionMismatchError
+from flouds_onnx.exceptions import ExportError, ExportInProgressError, InvalidModelReferenceError, RemoteCodeRequiredError
 from flouds_onnx.store.exporter_bridge import ExporterBridge
 
 exporter_errors = pytest.importorskip("model_exporter.errors")
@@ -71,63 +69,8 @@ def test_revision_is_passed_to_the_exporter_only_when_set(tmp_path, monkeypatch)
     assert "revision" not in seen
 
 
-def test_revision_is_an_option_safe_to_accept_over_http():
+def test_revision_is_a_safe_option():
     from flouds_onnx.config.export_options import SafeExportOptions
 
     assert SafeExportOptions(revision="abc123").revision == "abc123"
     assert ExportOptions().revision is None
-
-
-def _fake_store_export(model_name, model_dir, model_for, task=None, **kwargs):
-    os.makedirs(model_dir, exist_ok=True)
-    with open(os.path.join(model_dir, "model.onnx"), "wb") as fh:
-        fh.write(b"onnx")
-    return model_dir
-
-
-def test_revision_is_recorded_and_a_different_revision_is_refused(tmp_path, monkeypatch):
-    from flouds_onnx.config.settings import FloudsOnnxSettings
-    from flouds_onnx.store.registry import ModelRegistry
-
-    registry = ModelRegistry(FloudsOnnxSettings(home_dir=tmp_path))
-    monkeypatch.setattr("flouds_onnx.store.registry.ExporterBridge.export", _fake_store_export)
-
-    assert registry.pull("org/m", model_for="fe", revision="abc123").hf_revision == "abc123"
-    assert registry.pull("org/m", model_for="fe", revision="abc123").hf_revision == "abc123"
-    assert registry.pull("org/m", model_for="fe").hf_revision == "abc123", "no revision asked for: the stored one is fine"
-
-    with pytest.raises(RevisionMismatchError) as caught:
-        registry.pull("org/m", model_for="fe", revision="def456")
-    assert "abc123" in str(caught.value) and "force=True" in str(caught.value)
-
-    assert registry.pull("org/m", model_for="fe", revision="def456", force=True).hf_revision == "def456"
-
-
-def test_pull_without_a_recorded_revision_refuses_a_specific_one(tmp_path, monkeypatch):
-    from flouds_onnx.config.settings import FloudsOnnxSettings
-    from flouds_onnx.store.registry import ModelRegistry
-
-    registry = ModelRegistry(FloudsOnnxSettings(home_dir=tmp_path))
-    monkeypatch.setattr("flouds_onnx.store.registry.ExporterBridge.export", _fake_store_export)
-
-    registry.pull("org/m", model_for="fe")
-    with pytest.raises(RevisionMismatchError, match="no revision recorded"):
-        registry.pull("org/m", model_for="fe", revision="abc123")
-
-
-@pytest.mark.parametrize(
-    "error, status, text",
-    [
-        (RemoteCodeRequiredError("'org/m' needs trust_remote_code, which was not allowed"), 422, "Python API or the CLI"),
-        (ExportInProgressError("Another process is already exporting 'org/m'"), 409, "already exporting"),
-        (RevisionMismatchError("'org/m' is stored from abc, not revision 'def'."), 409, "not revision"),
-    ],
-    ids=["remote-code", "in-progress", "revision"],
-)
-def test_http_status_for_the_new_errors(error, status, text):
-    pytest.importorskip("fastapi")
-    from flouds_onnx.api.routers import models as models_router
-
-    http = models_router._http_error(error)
-    assert http.status_code == status
-    assert text in http.detail

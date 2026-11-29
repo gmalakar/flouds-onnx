@@ -17,7 +17,7 @@ Mirrors the CLI invocation:
 Key notes:
   - The options are defined in flouds_onnx.config.export_options.ExportOptions; their
     defaults match the flouds-export CLI defaults.
-  - task must not be None; the registry resolves it from model_for if omitted.
+  - task must not be None; export_model resolves it from model_for if omitted.
   - library="transformers" bypasses sentence_transformers auto-detection.
   - The output root is passed to the exporter as an argument; the process
     environment is not changed.

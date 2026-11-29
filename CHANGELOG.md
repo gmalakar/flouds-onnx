@@ -7,12 +7,37 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+flouds-onnx becomes a thin inference library for model versions prepared by flouds-models (flouds-platform ADR-031, P4g). Breaking: there is no compatibility with 2.x or the 3.0.0 pre-releases' store API, and no aliases for removed names.
+
+### Removed
+
+- The model store and registry: `ModelRegistry`, `ModelLoader`, `FloudsOnnxClient`, `get_default_client` and the top-level `create_model`, `load_model`, `pull`, `list_models`, `remove_model` (and `reload`, `unload`, `is_loaded`, `cache_stats`). Use `load_version` / `unload_version`; export with `export_model`.
+- `ModelConfig` (`flouds_onnx.config.model_config`, with `InputNames`, `OutputNames`, `DecoderInputNames`) and every use of it: the manifest's `config`, `resolve_strategy`, the ONNX-file and `use_cache` choices made from it, `LoadedModel.config`.
+- `FloudsOnnxSettings` and every `FLOUDS_ONNX_*` environment variable (`HOME_DIR`, `ONNX_PATH`, `SESSION_PROVIDER`, `STRICT_PROVIDER`, `INTRA_OP_THREADS`, `INTER_OP_THREADS`, `*_CACHE_MAX`, `ALLOW_HUB_TOKENIZER_FALLBACK`, `ALLOW_EXPORT`). Execution settings are passed to `load_version`; cache sizes are module constants.
+- The HTTP server (`flouds_onnx.api`, the `server` extra with fastapi and uvicorn, `FLOUDS_ONNX_API_TOKEN`, `FLOUDS_ONNX_ALLOWED_ORIGINS`) and the `flouds-onnx` command (`flouds_onnx.cli`, the console script). `httpx` left the `dev` extra.
+- The tokenizer download from the Hugging Face Hub (`allow_hub_tokenizer_fallback`): tokenizers load from the model folder only.
+- The encoder ONNX-file search (`model_optimized.onnx`, then `model.onnx`): the serving config's `onnx_file` is required and loaded exactly.
+- `ModelManifest.session_strategy` and `ModelManifest.config`.
+- `default_serving(model_config=...)` and the pooling/chunking alias tables it used.
+- Exceptions only the removed code raised: `ModelNotFoundError`, `ModelNameConflictError`, `RevisionMismatchError`, `ExportDisabledError`, `StrategyError`, `ServerNotInstalledError`, `ServerConfigurationError`.
+- `flouds_onnx.runtime.ort_causal` (merged into `ort_seq2seq`), the `examples/example_*.py` and `scripts/` smoke scripts built on the client, and `docs/PRODUCTION_READINESS_AUDIT.md` (an audit of the removed store and server).
+
 ### Added
 
+- `load_version(version_root, *, serving=None, execution=None) -> LoadedModel`: loads the version at `version_root` with its `serving.json`, or the serving config given (object, dict or JSON text). No serving config, an invalid one or a bundle kind (`docling`) is a `ModelLoadError`; so is a missing or repeated model folder (the one folder under `<version_root>/<kind>/` with a `manifest.json`), a manifest of another kind, and an `onnx_file` that is missing or outside the model folder. The session strategy comes from the serving config alone; the tokenizer from the model folder (`local_files_only`) with the config's `legacy` flag.
+- `unload_version(version_root) -> bool`: evicts every cached session and tokenizer under the version folder; True if anything was evicted.
+- `ExecutionSettings(provider, intra_op_threads, inter_op_threads, strict_provider)` (`flouds_onnx.runtime.execution`), passed at load. Thread limits of None or <= 0 keep ONNX Runtime's defaults; they now also reach ORTModelForSeq2SeqLM and ORTModelForCausalLM (`session_options`).
+- `export_model(model_name, model_for, models_root, *, task=None, revision=None, options=None, **option_kwargs) -> ModelManifest` (`flouds_onnx.store.export`, re-exported lazily from `flouds_onnx`; needs the `export` extra, otherwise `ExporterNotInstalledError`). Writes `<models_root>/<model_for>/<folder>/` and its `manifest.json`; a folder that already holds files is an `ExportError`.
+- `default_serving(kind, *, hf_config=None, bundle=None, overrides=None)`: `overrides`, a partial serving config of that kind, is merged over the defaults field by field and validated (unknown fields or another kind raise `pydantic.ValidationError`). When it changes `tokenizer.max_tokens` or `generation.max_new_tokens` without `request_overrides`, the default request-override bounds follow.
 - Serving `cleanup.dashes` (default on): hyphen and dash look-alikes (U+2010-U+2015, U+2212, U+FE58, U+FE63, U+FF0D) become `-` and soft hyphens (U+00AD) are removed, after NFKC. Text extracted from PDFs (`fine\u2010tune`), pasted text (`fine\u2011tune`) and typed queries (`fine-tune`) now give the same tokens; before, the same query ranked a different passage first depending on its dash. `flouds_onnx.tasks.normalize_dashes(text)`.
 
 ### Changed
 
+- `default_serving` takes its defaults only from the Hugging Face config and fixed values (fe: 256 max tokens capped by the model's positions, sentence chunking, mean pooling, normalized, not lowercased; ranker/sc: 512 capped; s2s/llm: the generation defaults); `llm` is `seq2seq` when the config says `is_encoder_decoder`, else `decoder`.
+- `ModelManifest` records files only and refuses unknown fields (`extra="forbid"`): schema version 3, `pulled_at` renamed `exported_at`. Manifests of other schema versions are refused (`ManifestError`); export the model again.
+- Sessions and tokenizers are cached process-wide; the cache key holds the model folder, the execution settings and the ONNX file.
+- `ExporterNotInstalledError` no longer mentions `allow_export`.
+- The package description: "ONNX Runtime inference for model versions prepared by flouds-models". CI and the release workflow install `.[dev]` (no `server` extra).
 - `cleanup` moved from the embedding config to every encoder config: rankers (`tasks.rerank`) and classifiers (`tasks.classify`) now clean their query, passages and texts (NFKC, dashes, HTML, whitespace) before lowercasing, like the text an embedding model stored. A stored ranker or classifier config without `cleanup` gets the defaults.
 
 ## [3.0.0rc2] - 2026-11-29

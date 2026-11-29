@@ -29,8 +29,8 @@ python -m pip install --upgrade pip --quiet
 
 # 4. Install deps
 Write-Host "Installing dependencies..." -ForegroundColor Yellow
-# Editable, so scripts and the flouds-onnx command use this working copy.
-pip install -e "$Root[dev,export,seq2seq,server]" --quiet
+# Editable, so scripts and examples use this working copy.
+pip install -e "$Root[dev,export,seq2seq]" --quiet
 
 # 5. Install pre-commit hooks
 Write-Host "Installing pre-commit hooks..." -ForegroundColor Yellow

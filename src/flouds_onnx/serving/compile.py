@@ -5,9 +5,9 @@
 """
 flouds_onnx.serving.compile
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Build a serving config from what a version folder already says (the manifest's
-model config, the Hugging Face ``config.json``), resolve it against the graph's IO
-signature, and the small numeric steps every runtime applies the same way (pooling,
+Build the serving config a new version starts with (from the Hugging Face
+``config.json`` and fixed defaults, plus caller overrides), resolve it against the
+graph's IO signature, and the small numeric steps every runtime applies the same way (pooling,
 L2 normalisation). Also reading/writing ``serving.json`` and its hash.
 """
 from __future__ import annotations
@@ -24,14 +24,10 @@ from flouds_onnx.serving.schemas import (
     SERVING_FILE,
     BundleServing,
     Chunking,
-    ChunkStrategy,
     ClassifierServing,
-    Cleanup,
     EmbeddingServing,
     Generation,
     LlmServing,
-    OverrideRule,
-    Pooling,
     RankerServing,
     Score,
     Seq2SeqServing,
@@ -42,8 +38,6 @@ from flouds_onnx.serving.schemas import (
 _KNOWN_INPUTS = ("input_ids", "attention_mask", "token_type_ids", "position_ids")
 _EMBEDDING_OUTPUTS = ("last_hidden_state", "token_embeddings", "sentence_embedding")
 _SCORE_OUTPUTS = ("logits", "scores")
-_POOLING_ALIASES: Dict[str, Pooling] = {"first": "cls", "cls": "cls", "mean": "mean", "max": "max", "last": "last", "none": "none"}
-_CHUNK_ALIASES: Dict[str, ChunkStrategy] = {"sentence": "sentence", "paragraph": "paragraph", "fixed": "token", "token": "token"}
 
 
 def _max_positions(hf_config: Dict[str, Any]) -> Optional[int]:
@@ -59,89 +53,93 @@ def _cap(value: int, hf_config: Dict[str, Any]) -> int:
     return min(value, limit) if limit else value
 
 
-def default_serving(
-    kind: str,
-    *,
-    model_config: Optional[Dict[str, Any]] = None,
-    hf_config: Optional[Dict[str, Any]] = None,
-    bundle: Optional[List[str]] = None,
-) -> Any:
-    """The serving config a new version starts with. ``inputs``/``output`` of encoder
-    kinds stay empty until :func:`resolve_serving` reads the IO signature."""
-    mc = dict(model_config or {})
-    hf = dict(hf_config or {})
+def _deep_merge(base: Dict[str, Any], overrides: Dict[str, Any]) -> Dict[str, Any]:
+    merged = dict(base)
+    for key, value in overrides.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _default_request_overrides(kind: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    """The request overrides a new version allows, bounded by its own limits."""
     if kind == "fe":
-        max_tokens = _cap(int(mc.get("max_length") or 256), hf)
-        chunk_logic = _CHUNK_ALIASES.get(str(mc.get("chunk_logic") or "sentence"), "sentence")
-        overlap = int(mc.get("chunk_overlap") or 0) if chunk_logic == "token" else 0
-        dimension = mc.get("dimension") or hf.get("hidden_size") or hf.get("d_model")
+        max_tokens = int(data["tokenizer"]["max_tokens"])
+        return {"chunk_size_tokens": {"min": min(16, max_tokens), "max": max_tokens}}
+    if kind in ("s2s", "llm"):
+        return {
+            "max_new_tokens": {"min": 1, "max": int(data["generation"]["max_new_tokens"])},
+            "temperature": {"min": 0.0, "max": 2.0},
+        }
+    return {}
+
+
+def _base_serving(kind: str, hf: Dict[str, Any], bundle: Optional[List[str]]) -> Any:
+    if kind == "fe":
+        max_tokens = _cap(256, hf)
+        dimension = hf.get("hidden_size") or hf.get("d_model")
         return EmbeddingServing(
-            onnx_file=str(mc.get("encoder_onnx_model") or "model.onnx"),
-            pooling=_POOLING_ALIASES.get(str(mc.get("pooling_strategy") or "mean"), "mean"),
-            normalize=bool(mc.get("normalize", True)),
+            onnx_file="model.onnx",
+            pooling="mean",
+            normalize=True,
             dimension=int(dimension) if dimension else None,
-            tokenizer=TokenizerSettings(
-                max_tokens=max_tokens,
-                lowercase=bool(mc.get("lowercase", False)),
-                legacy=bool(mc.get("legacy_tokenizer", False)),
-            ),
-            cleanup=Cleanup(remove_emojis=bool(mc.get("remove_emojis", False))),
-            chunking=Chunking(strategy=chunk_logic, overlap_tokens=min(overlap, 64)),
-            request_overrides={"chunk_size_tokens": OverrideRule(min=16, max=max_tokens)},
+            tokenizer=TokenizerSettings(max_tokens=max_tokens),
+            chunking=Chunking(strategy="sentence"),
         )
     if kind in ("ranker", "sc"):
-        max_tokens = _cap(512, hf)
-        tokenizer = TokenizerSettings(max_tokens=max_tokens, legacy=bool(mc.get("legacy_tokenizer", False)))
-        onnx_file = str(mc.get("encoder_onnx_model") or "model.onnx")
+        tokenizer = TokenizerSettings(max_tokens=_cap(512, hf))
         if kind == "ranker":
             single = int(hf.get("num_labels") or len(hf.get("id2label") or {}) or 1) == 1
-            return RankerServing(
-                onnx_file=onnx_file,
-                tokenizer=tokenizer,
-                score=Score(logit_index=0 if single else -1),
-            )
+            return RankerServing(onnx_file="model.onnx", tokenizer=tokenizer, score=Score(logit_index=0 if single else -1))
         id2label = hf.get("id2label") or {}
         labels = [str(id2label[k]) for k in sorted(id2label, key=lambda k: int(k))] if id2label else []
-        return ClassifierServing(onnx_file=onnx_file, tokenizer=tokenizer, labels=labels)
+        return ClassifierServing(onnx_file="model.onnx", tokenizer=tokenizer, labels=labels)
     if kind in ("s2s", "llm"):
-        temperature = float(mc.get("temperature") or 0.0)
-        generation = Generation(
-            max_new_tokens=int(mc.get("max_new_tokens") or 256),
-            temperature=temperature,
-            top_p=float(mc.get("top_p") or 1.0),
-            top_k=mc.get("top_k") or None,
-            num_beams=int(mc.get("num_beams") or 1),
-            repetition_penalty=float(mc.get("repetition_penalty") or 1.0),
-            do_sample=temperature > 0,
-        )
-        tokenizer = TokenizerSettings(
-            max_tokens=_cap(int(mc.get("max_length") or 512), hf),
-            legacy=bool(mc.get("legacy_tokenizer", False)),
-        )
-        overrides = {
-            "max_new_tokens": OverrideRule(min=1, max=generation.max_new_tokens),
-            "temperature": OverrideRule(min=0.0, max=2.0),
-        }
+        tokenizer = TokenizerSettings(max_tokens=_cap(512, hf))
         if kind == "s2s":
-            return Seq2SeqServing(
-                tokenizer=tokenizer,
-                prompt_prefix=str(mc.get("prepend_text") or ""),
-                chat_template=mc.get("chat_template") or None,
-                generation=generation,
-                request_overrides=overrides,
-            )
-        extra = mc.get("extra") or {}
-        seq2seq = bool(mc.get("use_seq2seqlm") or extra.get("use_seq2seqlm"))
-        return LlmServing(
-            strategy="seq2seq" if seq2seq else "decoder",
-            tokenizer=tokenizer,
-            chat_template=mc.get("chat_template") or None,
-            generation=generation,
-            request_overrides=overrides,
-        )
+            return Seq2SeqServing(tokenizer=tokenizer, generation=Generation())
+        strategy = "seq2seq" if hf.get("is_encoder_decoder") else "decoder"
+        return LlmServing(strategy=strategy, tokenizer=tokenizer, generation=Generation())
     if kind == "docling":
         return BundleServing(bundle=sorted(bundle or []))
     raise ValueError(f"Unknown model kind '{kind}'")
+
+
+def default_serving(
+    kind: str,
+    *,
+    hf_config: Optional[Dict[str, Any]] = None,
+    bundle: Optional[List[str]] = None,
+    overrides: Optional[Dict[str, Any]] = None,
+) -> Any:
+    """The serving config a new version starts with.
+
+        Defaults come from the Hugging Face ``config.json`` (*hf_config*: max tokens capped
+        by the model's positions, the embedding dimension, ranker logits, classifier
+        labels, the llm strategy) and fixed values. *overrides*, a partial serving config of
+        this kind (``{"tokenizer": {"max_tokens": 128}, "pooling": "cls"}``), is merged over
+        them, nested objects field by field (``request_overrides``, when given, replaces the
+    defaults as a whole). When it changes ``tokenizer.max_tokens`` or
+        ``generation.max_new_tokens`` without setting ``request_overrides``, the default
+        request-override bounds follow the new values.
+
+        ``inputs``/``output`` of encoder kinds stay empty until :func:`resolve_serving`
+        reads the IO signature. Raises ``pydantic.ValidationError`` for unknown fields, a
+        different kind or invalid values, and ValueError for an unknown kind.
+    """
+    base = _base_serving(kind, dict(hf_config or {}), bundle)
+    data = base.model_dump(mode="json")
+    data["request_overrides"] = _default_request_overrides(kind, data)
+    if overrides:
+        data = _deep_merge(data, overrides)
+        if "request_overrides" in overrides:
+            data["request_overrides"] = overrides["request_overrides"]  # replaced, not merged
+        else:
+            data["request_overrides"] = _default_request_overrides(kind, data)
+    # Validated as this kind's schema, so an override cannot switch the kind.
+    return type(base).model_validate(data)
 
 
 def _pick(names: List[str], preferred: Tuple[str, ...]) -> str:

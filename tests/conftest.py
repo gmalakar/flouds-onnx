@@ -4,35 +4,9 @@
 # =============================================================================
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-
-from flouds_onnx.config.model_config import ModelConfig
-from flouds_onnx.config.settings import FloudsOnnxSettings
-
-
-@pytest.fixture()
-def tmp_home(tmp_path: Path) -> Path:
-    home = tmp_path / ".flouds"
-    home.mkdir()
-    return home
-
-
-@pytest.fixture()
-def settings(tmp_home: Path) -> FloudsOnnxSettings:
-    return FloudsOnnxSettings(home_dir=tmp_home)
-
-
-@pytest.fixture()
-def fe_config() -> ModelConfig:
-    return ModelConfig(model_name="sentence-transformers/all-MiniLM-L6-v2", model_for="fe")
-
-
-@pytest.fixture()
-def s2s_config() -> ModelConfig:
-    return ModelConfig(model_name="t5-small", model_for="s2s")
 
 
 @pytest.fixture()

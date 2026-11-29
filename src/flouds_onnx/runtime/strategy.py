@@ -5,25 +5,18 @@
 """
 flouds_onnx.runtime.strategy
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-SessionStrategy enum and the resolve_strategy() decision function.
+SessionStrategy and strategy_for_serving(): how a version is loaded follows from its
+serving config alone.
 
-Decision table (priority order):
-  encoder_only == True                         → ORT_INFERENCE_SESSION
-  model_for in (fe, sc, ranker)                → ORT_INFERENCE_SESSION
-  model_for == s2s AND NOT encoder_only        → ORT_SEQ2SEQ_LM
-  model_for == llm AND use_seq2seqlm == True   → ORT_SEQ2SEQ_LM
-  model_for == llm AND decoder_only == True    → ORT_INFERENCE_SESSION
-  fallback                                     → ORT_INFERENCE_SESSION
+  kind fe | ranker | sc                 -> ORT_INFERENCE_SESSION (one graph, onnx_file)
+  kind s2s, or llm with strategy seq2seq -> ORT_SEQ2SEQ_LM (ORTModelForSeq2SeqLM)
+  kind llm with strategy decoder         -> ORT_CAUSAL_LM (ORTModelForCausalLM)
+  anything else (docling bundles)        -> ValueError, nothing to load
 """
 from __future__ import annotations
 
-import logging
 from enum import Enum
 from typing import Any
-
-from flouds_onnx.config.model_config import ModelConfig
-
-log = logging.getLogger(__name__)
 
 _ENCODER_ONLY_TYPES = {"fe", "sc", "ranker"}
 
@@ -47,25 +40,3 @@ def strategy_for_serving(serving: Any) -> SessionStrategy:
     if kind in _ENCODER_ONLY_TYPES:
         return SessionStrategy.ORT_INFERENCE_SESSION
     raise ValueError(f"Kind '{kind}' has no ONNX session (bundles are not loaded)")
-
-
-def resolve_strategy(config: ModelConfig) -> SessionStrategy:
-    """Return the correct SessionStrategy for the given ModelConfig."""
-    if config.encoder_only:
-        return SessionStrategy.ORT_INFERENCE_SESSION
-
-    mf = config.model_for.lower().strip()
-
-    if mf in _ENCODER_ONLY_TYPES:
-        return SessionStrategy.ORT_INFERENCE_SESSION
-
-    if mf == "s2s":
-        return SessionStrategy.ORT_SEQ2SEQ_LM
-
-    if mf == "llm":
-        if config.use_seq2seqlm:
-            return SessionStrategy.ORT_SEQ2SEQ_LM
-        return SessionStrategy.ORT_INFERENCE_SESSION
-
-    log.warning("resolve_strategy: unknown model_for='%s'; defaulting to ORT_INFERENCE_SESSION", mf)
-    return SessionStrategy.ORT_INFERENCE_SESSION

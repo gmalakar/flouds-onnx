@@ -3,7 +3,7 @@
 # Licensed under the Apache License, Version 2.0.
 # =============================================================================
 """Tiny real ONNX graphs for the task tests, written as protobuf bytes so the tests
-need neither the ``onnx`` package nor torch (CI installs only ``.[dev,server]``)."""
+need neither the ``onnx`` package nor torch (CI installs only ``.[dev]``)."""
 from __future__ import annotations
 
 import struct

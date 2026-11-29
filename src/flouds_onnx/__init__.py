@@ -4,23 +4,26 @@
 # =============================================================================
 """
 flouds-onnx
-~~~~~~~~~~
-Ollama-style ONNX model store and runtime.
+~~~~~~~~~~~
+Inference for model versions prepared by flouds-models (flouds-platform ADR-031).
 
-Quick start:
-    from flouds_onnx import create_model
+A version folder holds ``serving.json`` (the frozen serving config) and one model
+folder (``<kind>/<folder>/`` with ``manifest.json``, the ONNX files and the
+tokenizer). Load it, then run a task from ``flouds_onnx.tasks``::
 
-    model = create_model("sentence-transformers/all-MiniLM-L6-v2")
-    outputs = model.run(None, {"input_ids": ids, "attention_mask": mask})
+    from flouds_onnx import ExecutionSettings, load_version
+    from flouds_onnx.tasks import embed
+
+    model = load_version("/models/fe/minilm/3", execution=ExecutionSettings(intra_op_threads=2))
+    vectors = embed(model, ["Hello world"])
+
+``export_model`` (the ``export`` extra) converts a Hugging Face model into a new model
+folder; flouds-models uses it to prepare versions.
 """
-from typing import Any, List
+from typing import TYPE_CHECKING, Any
 
-from flouds_onnx.api.client import FloudsOnnxClient, get_default_client
 from flouds_onnx.config.export_options import ExportOptions
-from flouds_onnx.config.model_config import ModelConfig
-from flouds_onnx.config.settings import FloudsOnnxSettings
 from flouds_onnx.exceptions import (
-    ExportDisabledError,
     ExporterNotInstalledError,
     ExportError,
     ExportInProgressError,
@@ -28,77 +31,48 @@ from flouds_onnx.exceptions import (
     InvalidModelReferenceError,
     ManifestError,
     ModelLoadError,
-    ModelNameConflictError,
-    ModelNotFoundError,
     OptimumNotInstalledError,
     RemoteCodeRequiredError,
-    RevisionMismatchError,
-    StrategyError,
     TokenizerError,
 )
-from flouds_onnx.runtime.loader import LoadedModel
+from flouds_onnx.runtime.execution import ExecutionSettings
+from flouds_onnx.runtime.loader import LoadedModel, load_version, unload_version
 from flouds_onnx.runtime.strategy import SessionStrategy
 from flouds_onnx.store.manifest import ModelManifest
 
+if TYPE_CHECKING:
+    from flouds_onnx.store.export import export_model
+
 __version__ = "3.0.0rc2"
 __all__ = [
-    # Primary API
-    "create_model",
-    "load_model",
-    "pull",
-    "list_models",
-    "remove_model",
-    # Client / settings
-    "FloudsOnnxClient",
-    "FloudsOnnxSettings",
-    "get_default_client",
-    # Types
-    "ModelConfig",
-    "ExportOptions",
+    # Loading
+    "load_version",
+    "unload_version",
+    "ExecutionSettings",
     "LoadedModel",
     "SessionStrategy",
+    # Export (the ``export`` extra)
+    "export_model",
+    "ExportOptions",
+    "ModelManifest",
     # Exceptions
     "FloudsOnnxError",
-    "ModelNotFoundError",
     "InvalidModelReferenceError",
-    "ModelNameConflictError",
-    "ModelLoadError",
-    "TokenizerError",
+    "ManifestError",
     "ExportError",
-    "ExportDisabledError",
     "ExporterNotInstalledError",
     "ExportInProgressError",
     "RemoteCodeRequiredError",
-    "RevisionMismatchError",
+    "ModelLoadError",
     "OptimumNotInstalledError",
-    "ManifestError",
-    "StrategyError",
+    "TokenizerError",
 ]
 
 
-# ── Top-level convenience functions (delegate to default client singleton) ────
+def __getattr__(name: str) -> Any:
+    # Imported on first use, so importing flouds_onnx never touches export code.
+    if name == "export_model":
+        from flouds_onnx.store.export import export_model
 
-
-def create_model(model_name: str, model_for: str = "fe", **kwargs: Any) -> LoadedModel:
-    """Pull (auto-export if missing) + load session. Primary entry-point."""
-    return get_default_client().create_model(model_name, model_for, **kwargs)
-
-
-def load_model(model_name: str, model_for: str = "fe") -> LoadedModel:
-    """Load a model already on disk (no auto-pull)."""
-    return get_default_client().load_model(model_name, model_for)
-
-
-def pull(model_name: str, model_for: str = "fe", **kwargs: Any) -> ModelManifest:
-    """Export model to disk only (no session load)."""
-    return get_default_client().pull(model_name, model_for, **kwargs)
-
-
-def list_models() -> List[ModelManifest]:
-    """Return manifests for all locally stored models."""
-    return get_default_client().list()
-
-
-def remove_model(model_name: str, model_for: str = "fe") -> bool:
-    """Delete model from disk and evict from session pool."""
-    return get_default_client().remove(model_name, model_for)
+        return export_model
+    raise AttributeError(f"module 'flouds_onnx' has no attribute {name!r}")

@@ -35,30 +35,18 @@ class FloudsOnnxError(Exception):
         return super().__str__()
 
 
-# ── Store layer ───────────────────────────────────────────────────────────────
+# ── Export and manifest ───────────────────────────────────────────────────────
 
 
 class InvalidModelReferenceError(FloudsOnnxError, ValueError):
-    """A model name or model type cannot be used to address the local store.
+    """A model name or model type cannot be used as a folder name.
 
-    Also a ValueError, so existing ``except ValueError`` handlers keep working.
+    Also a ValueError.
     """
 
 
-class ModelNotFoundError(FloudsOnnxError):
-    """Model does not exist in the local store and cannot be pulled."""
-
-
-class ModelNameConflictError(FloudsOnnxError):
-    """A different model with the same short name already occupies the store folder."""
-
-
-class RevisionMismatchError(FloudsOnnxError):
-    """The stored export was made from a different revision than the one requested."""
-
-
 class ManifestError(FloudsOnnxError):
-    """manifest.json is missing, corrupt, or fails schema validation."""
+    """manifest.json is missing, corrupt, or fails schema validation (unknown fields included)."""
 
 
 class ExportError(FloudsOnnxError):
@@ -69,61 +57,35 @@ class RemoteCodeRequiredError(ExportError):
     """The model needs ``trust_remote_code``, which was not allowed.
 
     Loading such a model runs Python from the model repository. Pass
-    ``trust_remote_code=True`` after reviewing that code. The HTTP server never accepts
-    it, so such models must be pulled through the Python API or the CLI.
+    ``trust_remote_code=True`` to ``export_model`` after reviewing that code.
     """
 
 
 class ExportInProgressError(ExportError):
-    """Another process is already exporting this model into the store."""
+    """Another process is already exporting this model into the same folder."""
 
 
 class ExporterNotInstalledError(ExportError):
-    """Export is allowed, but flouds-model-exporter is not installed."""
+    """export_model was called, but flouds-model-exporter is not installed."""
 
     def __init__(self) -> None:
-        super().__init__(
-            "Export is enabled (allow_export / FLOUDS_ONNX_ALLOW_EXPORT) but flouds-model-exporter is not installed. "
-            'Install it with: pip install "flouds-onnx[export]", or set FLOUDS_ONNX_ALLOW_EXPORT=false '
-            "to load only models that are already in the store."
-        )
-
-
-class ExportDisabledError(ExportError):
-    """The model is not in the store and export is switched off (``allow_export=False``)."""
+        super().__init__('Exporting needs flouds-model-exporter. Install it with: pip install "flouds-onnx[export]"')
 
 
 # ── Runtime layer ─────────────────────────────────────────────────────────────
 
 
 class ModelLoadError(FloudsOnnxError):
-    """ORT InferenceSession or ORTModelForSeq2SeqLM failed to load."""
+    """A version could not be loaded: no usable serving config or model folder, or the
+    session (InferenceSession, ORTModelForSeq2SeqLM, ORTModelForCausalLM) failed."""
 
 
 class TokenizerError(FloudsOnnxError):
     """Tokenizer could not be loaded from disk."""
 
 
-class StrategyError(FloudsOnnxError):
-    """Cannot determine a session strategy from the given ModelConfig."""
-
-
 class OptimumNotInstalledError(ModelLoadError):
-    """optimum[onnxruntime] is not installed; required for seq2seq models."""
+    """optimum[onnxruntime] is not installed; required for s2s and llm models."""
 
     def __init__(self) -> None:
-        super().__init__("optimum[onnxruntime] is required for seq2seq / LLM model loading. " "Install it with: pip install flouds-onnx[seq2seq]")
-
-
-# ── Server layer ──────────────────────────────────────────────────────────────
-
-
-class ServerNotInstalledError(FloudsOnnxError):
-    """fastapi / uvicorn are not installed; required for the HTTP server."""
-
-    def __init__(self) -> None:
-        super().__init__("fastapi and uvicorn are required for the HTTP server. " "Install them with: pip install flouds-onnx[server]")
-
-
-class ServerConfigurationError(FloudsOnnxError):
-    """The HTTP server was asked to start in an unsafe or invalid configuration."""
+        super().__init__("optimum[onnxruntime] is required for s2s / llm models. Install it with: pip install flouds-onnx[seq2seq]")

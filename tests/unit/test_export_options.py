@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Goutam Malakar. All rights reserved.
 # Licensed under the Apache License, Version 2.0.
 # =============================================================================
-"""Export options are defined once and mean the same thing at every entry point."""
+"""Export options are defined once and reach the exporter the same way however they are given."""
 from __future__ import annotations
 
 import sys
@@ -10,13 +10,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from flouds_onnx.api.client import FloudsOnnxClient
-from flouds_onnx.cli import main as cli
 from flouds_onnx.config.export_options import ExportOptions, SafeExportOptions
 from flouds_onnx.store.exporter_bridge import ExporterBridge
-from flouds_onnx.store.registry import ModelRegistry
 
-EXPORT = "flouds_onnx.store.registry.ExporterBridge.export"
+EXPORT = "flouds_onnx.store.export.ExporterBridge.export"
 
 
 class TestExportOptions:
@@ -56,9 +53,7 @@ class TestExportOptions:
         assert set(SafeExportOptions.model_fields) < set(ExportOptions.model_fields)
 
 
-class TestEveryEntryPointUsesTheSameOptions:
-    """The same request made three ways must reach the exporter identically."""
-
+class TestOptionsReachTheExporter:
     WANT = {
         "task": "feature-extraction",
         "optimize": True,
@@ -68,7 +63,9 @@ class TestEveryEntryPointUsesTheSameOptions:
         "merge": True,
     }
 
-    def _exported_with(self, settings, call):
+    def _exported_with(self, tmp_path, **kwargs):
+        from flouds_onnx.store.export import export_model
+
         captured = {}
 
         def fake_export(**kw):
@@ -76,33 +73,21 @@ class TestEveryEntryPointUsesTheSameOptions:
             raise RuntimeError("stop after capturing")
 
         with patch(EXPORT, side_effect=fake_export), pytest.raises(RuntimeError):
-            call(FloudsOnnxClient(settings))
+            export_model("org/model", kwargs.pop("model_for", "fe"), tmp_path / "models", **kwargs)
         captured.pop("model_dir")
         return captured
 
-    def test_keywords_object_and_cli_agree(self, settings, monkeypatch):
-        by_keywords = self._exported_with(settings, lambda c: c.pull("org/model", "fe", **self.WANT))
-        by_object = self._exported_with(settings, lambda c: c.pull("org/model", "fe", options=ExportOptions(**self.WANT)))
-        by_create = self._exported_with(settings, lambda c: c.create_model("org/model", "fe", **self.WANT))
-
-        def run_cli(client):
-            monkeypatch.setattr(cli, "_client", lambda: client)
-            monkeypatch.delenv("HUGGINGFACE_HUB_TOKEN", raising=False)
-            argv = ["flouds-onnx", "pull", "org/model", "--task", "feature-extraction", "--opset-version", "14", "--library", "transformers"]
-            monkeypatch.setattr(sys, "argv", argv + ["--normalize-embeddings", "--merge"])
-            with pytest.raises(SystemExit):
-                cli.main()
-            raise RuntimeError("stop after capturing")
-
-        by_cli = self._exported_with(settings, run_cli)
-        assert by_keywords == by_object == by_create == by_cli
+    def test_keywords_and_an_options_object_agree(self, tmp_path):
+        by_keywords = self._exported_with(tmp_path, **self.WANT)
+        by_object = self._exported_with(tmp_path, options=ExportOptions(**self.WANT))
+        assert by_keywords == by_object
         assert {key: by_keywords[key] for key in self.WANT} == self.WANT
 
-    def test_default_task_is_filled_in_from_the_model_type(self, settings):
-        seen = self._exported_with(settings, lambda c: c.pull("org/model", "s2s"))
-        assert seen["task"] == "seq2seq-lm"
+    def test_default_task_is_filled_in_from_the_model_type(self, tmp_path):
+        assert self._exported_with(tmp_path, model_for="s2s")["task"] == "seq2seq-lm"
+        assert self._exported_with(tmp_path, model_for="llm")["task"] == "text-generation-with-past"
 
-    def test_registry_and_bridge_accept_the_same_keywords(self, settings, monkeypatch):
+    def test_export_model_and_bridge_accept_the_same_keywords(self, tmp_path, monkeypatch):
         called = {}
         pipeline = MagicMock()
         pipeline.export.side_effect = lambda **kw: called.update(kw) or "ok"
@@ -110,11 +95,10 @@ class TestEveryEntryPointUsesTheSameOptions:
         monkeypatch.setitem(sys.modules, "model_exporter.export", MagicMock())
         monkeypatch.setitem(sys.modules, "model_exporter.export.pipeline", pipeline)
 
-        model_dir = str(settings.models_root / "fe" / "model")
+        model_dir = str(tmp_path / "models" / "fe" / "model")
         ExporterBridge.export("org/model", model_dir, "fe", "feature-extraction", optimize=True, hf_token="secret", force=True)
         assert (called["model_name"], called["model_for"], called["force"], called["task"]) == ("org/model", "fe", True, "feature-extraction")
         assert called["optimize"] is True and called["huggingface_hub_token"] == "secret"
 
-        with patch(EXPORT, side_effect=RuntimeError("stop")) as export, pytest.raises(RuntimeError):
-            ModelRegistry(settings).pull("org/model", "fe", optimize=True, hf_token="secret")
-        assert export.call_args.kwargs["optimize"] is True and export.call_args.kwargs["hf_token"] == "secret"
+        seen = self._exported_with(tmp_path, optimize=True, hf_token="secret")
+        assert seen["optimize"] is True and seen["hf_token"] == "secret"

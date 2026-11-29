@@ -5,22 +5,17 @@
 """
 flouds_onnx.config.export_options
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-The options that control an export, defined once.
-
-Every entry point (Python API, CLI, HTTP server) builds one ``ExportOptions`` and the
-store, the exporter bridge and the manifest all read from it. Adding an option means
-adding one field here.
-
-Two classes, because not every option may come from every caller:
+The options that control an export, defined once. ``export_model`` builds one
+``ExportOptions``; the exporter bridge and the manifest both read from it. Adding an
+option means adding one field here.
 
 ``SafeExportOptions``
-    Options that only change how a model is converted. The HTTP request model is
-    built on this one.
+    Options that only change how a model is converted.
 
 ``ExportOptions``
-    Adds the options that must not be accepted from an untrusted caller:
-    ``trust_remote_code`` (runs Python from the model repository) and ``hf_token``
-    (a credential), plus ``extra`` for exporter arguments flouds-onnx does not model.
+    Adds the options a caller must choose deliberately: ``trust_remote_code`` (runs
+    Python from the model repository) and ``hf_token`` (a credential, never written to
+    the manifest), plus ``extra`` for exporter arguments flouds-onnx does not model.
 """
 from __future__ import annotations
 
