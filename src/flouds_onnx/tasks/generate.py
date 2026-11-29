@@ -94,13 +94,14 @@ def generate(
 
     max_tokens = config.tokenizer.max_tokens
     full_length = len(tokenizer(text, truncation=False)["input_ids"])
-    encoded = tokenizer(text, truncation=True, max_length=max_tokens, return_tensors="pt")
-    input_ids = encoded["input_ids"]
+    encoded = tokenizer(text, truncation=True, max_length=max_tokens, return_tensors="np")
+    input_ids = _model_tensor(encoded["input_ids"])
+    mask = encoded.get("attention_mask")
     input_len = int(input_ids.shape[-1])
 
     kwargs = generation_kwargs(config.generation, accepted, tokenizer)
-    output = model.generate(input_ids=input_ids, attention_mask=encoded.get("attention_mask"), **kwargs)
-    sequence = output[0]
+    output = model.generate(input_ids=input_ids, attention_mask=None if mask is None else _model_tensor(mask), **kwargs)
+    sequence = [int(i) for i in output[0]]
     decoder = getattr(loaded, "is_causal", False) or getattr(config, "strategy", "seq2seq") == "decoder"
     new_ids = sequence[input_len:] if decoder else sequence
     generated = str(tokenizer.decode(new_ids, skip_special_tokens=True))
@@ -139,6 +140,16 @@ def generation_kwargs(generation: Any, accepted: Mapping[str, Any], tokenizer: A
     if pad is not None:
         kwargs["pad_token_id"] = int(pad)
     return kwargs
+
+
+def _model_tensor(values: Any) -> Any:
+    """*values* (numpy) as the torch tensor optimum's ``generate`` expects; numpy when
+    torch is not installed (the runtimes always have it with optimum)."""
+    try:
+        import torch
+    except ImportError:
+        return values
+    return torch.from_numpy(values)
 
 
 def _cut_at_stop(text: str, stops: Sequence[str]) -> "tuple[str, bool]":

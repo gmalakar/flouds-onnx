@@ -36,6 +36,8 @@ dependencies = [
     "transformers>=4.44.0,<6",
     "pydantic>=2.0",
     "numpy>=1.26.4,<3",
+    # Chat templates in flouds_onnx.tasks.generate (transformers treats jinja2 as optional).
+    "jinja2>=3.1",
 ]
 
 [project.optional-dependencies]

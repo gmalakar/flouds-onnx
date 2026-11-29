@@ -13,6 +13,7 @@ Second pre-release of 3.0.0 (branch `releases/3.0.0`; flouds-platform ADR-031 P4
 
 ### Added
 
+- Dependency `jinja2>=3.1`: chat templates in `tasks.generate` (transformers treats it as optional).
 - `flouds_onnx.tasks`: inference driven by a version's serving config (flouds-platform ADR-031), the one implementation the runtimes serve with and flouds-models validates with. Synchronous and thread-safe; run them in a thread pool.
   - `embed(loaded, texts, serving=, overrides=)`: cleanup (NFKC, HTML, whitespace with paragraph breaks kept, emoji removal that keeps every script, optional ASCII-only), lowercasing only when `tokenizer.lowercase` is set, chunking by tokens (`token` windows with overlap; `sentence`/`paragraph` units packed up to `size_tokens`; `none`), one `session.run` per `batch_size` chunks across all texts, pooling over the attention mask, `output_dimension` (matryoshka) then L2 normalisation, `join` mean/max (normalised again) or none. Returns `Embedding(chunks, vector, dimension)`.
   - `rerank(loaded, query, passages)`: pairs truncated to `tokenizer.max_tokens` (passage first), `score.logit_index` and `score.activation`; one score per passage in order. `classify(loaded, texts)`: per-label scores and the top label.
@@ -21,6 +22,10 @@ Second pre-release of 3.0.0 (branch `releases/3.0.0`; flouds-platform ADR-031 P4
 - `load_model(name, model_for, serving=)` (client and loader): a serving config (or its dict) used instead of `serving.json`, e.g. to validate a version before its config is frozen.
 - Decoder-only `llm` versions load as `ORTModelForCausalLM` (`SessionStrategy.ORT_CAUSAL_LM`, `LoadedModel.is_causal`).
 - `LoadedModel.serving`: the loader reads `serving.json` at the store root (a deployed version folder) and takes the session strategy (`strategy_for_serving`), the encoder graph (`onnx_file`, loaded exactly) and the legacy tokenizer from it. `LoadedModel.thread_tokenizer()` gives each thread its own tokenizer; sharing one fast tokenizer across threads can fail ("Already borrowed").
+
+### Changed
+
+- `tasks.generate` tokenizes to numpy and hands optimum torch tensors when torch is installed (always, with optimum), so the tasks and their tests run without torch.
 
 ## [3.0.0rc1] - 2026-11-28
 

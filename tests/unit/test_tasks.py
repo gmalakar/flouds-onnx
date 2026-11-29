@@ -2,18 +2,16 @@
 # Copyright (c) 2026 Goutam Malakar. All rights reserved.
 # Licensed under the Apache License, Version 2.0.
 # =============================================================================
-"""flouds_onnx.tasks against tiny real graphs (built with onnx.helper) and a real
-whitespace tokenizer; generation against a fake model that records its arguments."""
+"""flouds_onnx.tasks against tiny real graphs (protobuf bytes, no onnx package) and a
+real whitespace tokenizer; generation against a fake model that records its arguments
+(numpy, so neither torch nor optimum is needed)."""
 import json
 import threading
 from pathlib import Path
 
 import numpy as np
-import pytest
-
-onnx = pytest.importorskip("onnx")
 import onnxruntime as ort  # noqa: E402
-from onnx import TensorProto, helper  # noqa: E402
+import pytest
 
 from flouds_onnx.runtime.loader import LoadedModel  # noqa: E402
 from flouds_onnx.runtime.strategy import SessionStrategy  # noqa: E402
@@ -43,8 +41,10 @@ from flouds_onnx.tasks import (  # noqa: E402
     split_units,
 )
 
+from . import tiny_graphs  # noqa: E402
+
 VOCAB = ["[PAD]", "[UNK]", "a", "b", "c", "d", "e", "hello", "world", "one.", "two.", "three.", "q"]
-SCALE = [1.0, 2.0, 3.0, 4.0]
+SCALE = tiny_graphs.SCALE
 
 
 def _tokenizer(folder: Path):
@@ -64,48 +64,18 @@ def _tokenizer(folder: Path):
     return AutoTokenizer.from_pretrained(str(folder), local_files_only=True)
 
 
-def _session(nodes, inputs, outputs, initializers=()):
-    graph = helper.make_graph(nodes, "tiny", inputs, outputs, list(initializers))
-    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
-    model.ir_version = 8
-    return ort.InferenceSession(model.SerializeToString(), providers=["CPUExecutionProvider"])
+def _session(model_bytes: bytes):
+    return ort.InferenceSession(model_bytes, providers=["CPUExecutionProvider"])
 
 
 def _encoder_session():
     """last_hidden_state[b, s, 4] = (ids + mask) * [1, 2, 3, 4]"""
-    ids = helper.make_tensor_value_info("input_ids", TensorProto.INT64, ["b", "s"])
-    mask = helper.make_tensor_value_info("attention_mask", TensorProto.INT64, ["b", "s"])
-    out = helper.make_tensor_value_info("last_hidden_state", TensorProto.FLOAT, ["b", "s", 4])
-    nodes = [
-        helper.make_node("Cast", ["input_ids"], ["ids_f"], to=TensorProto.FLOAT),
-        helper.make_node("Cast", ["attention_mask"], ["mask_f"], to=TensorProto.FLOAT),
-        helper.make_node("Add", ["ids_f", "mask_f"], ["summed"]),
-        helper.make_node("Unsqueeze", ["summed", "axes"], ["expanded"]),
-        helper.make_node("Mul", ["expanded", "scale"], ["last_hidden_state"]),
-    ]
-    inits = [
-        helper.make_tensor("axes", TensorProto.INT64, [1], [2]),
-        helper.make_tensor("scale", TensorProto.FLOAT, [1, 1, 4], SCALE),
-    ]
-    return _session(nodes, [ids, mask], [out], inits)
+    return _session(tiny_graphs.encoder())
 
 
 def _logits_session(width: int):
     """logits[b, width]: column j = sum(ids * mask) * (j + 1)"""
-    ids = helper.make_tensor_value_info("input_ids", TensorProto.INT64, ["b", "s"])
-    mask = helper.make_tensor_value_info("attention_mask", TensorProto.INT64, ["b", "s"])
-    out = helper.make_tensor_value_info("logits", TensorProto.FLOAT, ["b", width])
-    nodes = [
-        helper.make_node("Mul", ["input_ids", "attention_mask"], ["masked"]),
-        helper.make_node("Cast", ["masked"], ["masked_f"], to=TensorProto.FLOAT),
-        helper.make_node("ReduceSum", ["masked_f", "sum_axes"], ["total"], keepdims=1),
-        helper.make_node("Mul", ["total", "cols"], ["logits"]),
-    ]
-    inits = [
-        helper.make_tensor("cols", TensorProto.FLOAT, [1, width], [float(j + 1) for j in range(width)]),
-        helper.make_tensor("sum_axes", TensorProto.INT64, [1], [1]),
-    ]
-    return _session(nodes, [ids, mask], [out], inits)
+    return _session(tiny_graphs.logits(width))
 
 
 def _loaded(tmp_path, session, serving, kind):
@@ -326,11 +296,10 @@ class _FakeGenerator:
         self.kwargs = None
 
     def generate(self, input_ids, attention_mask=None, **kwargs):
-        import torch
-
         self.kwargs = dict(kwargs, attention_mask=attention_mask)
-        new = torch.tensor([self.new_ids])
-        return torch.cat([input_ids, new], dim=1) if self.echo_prompt else new
+        prompt = np.asarray(input_ids)
+        new = np.asarray([self.new_ids], dtype=prompt.dtype)
+        return np.concatenate([prompt, new], axis=1) if self.echo_prompt else new
 
 
 def _generator(tmp_path, serving, model, strategy):
@@ -400,19 +369,7 @@ def test_loader_applies_serving_json_at_the_store_root(tmp_path):
     root = tmp_path / "version"
     folder = root / "fe" / "tiny"
     _tokenizer(folder)
-    ids = helper.make_tensor_value_info("input_ids", TensorProto.INT64, ["b", "s"])
-    mask = helper.make_tensor_value_info("attention_mask", TensorProto.INT64, ["b", "s"])
-    out = helper.make_tensor_value_info("last_hidden_state", TensorProto.FLOAT, ["b", "s", 4])
-    nodes = [
-        helper.make_node("Cast", ["input_ids"], ["ids_f"], to=TensorProto.FLOAT),
-        helper.make_node("Unsqueeze", ["ids_f", "axes"], ["expanded"]),
-        helper.make_node("Mul", ["expanded", "scale"], ["last_hidden_state"]),
-    ]
-    inits = [helper.make_tensor("axes", TensorProto.INT64, [1], [2]), helper.make_tensor("scale", TensorProto.FLOAT, [1, 1, 4], SCALE)]
-    graph = helper.make_graph(nodes, "g", [ids, mask], [out], inits)
-    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
-    model.ir_version = 8
-    (folder / "encoder.onnx").write_bytes(model.SerializeToString())
+    (folder / "encoder.onnx").write_bytes(tiny_graphs.encoder(use_mask=False))
     manifest = ModelManifest(model_name="tiny", model_for="fe", folder="tiny", config=ModelConfig(model_name="tiny", model_for="fe"))
     manifest.scan_onnx_files(str(folder))
     manifest.save(str(folder))
