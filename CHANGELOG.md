@@ -7,6 +7,16 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-11-29
+
+First stable 3.0.0, the same code as 3.0.0rc3 (flouds-platform ADR-031). flouds-onnx is the inference
+library for model versions prepared by flouds-models: `flouds_onnx.serving` (per-kind serving configs,
+defaults, resolution, `serving.json`), `flouds_onnx.tasks` (embed, rerank, classify, generate driven by
+the serving config) and `load_version` / `unload_version` / `export_model`. The model store, client,
+`ModelConfig`, settings, server and CLI of 2.x are gone; see the 3.0.0rc1-rc3 entries below for every
+change. Upgrading from 2.x: load a version folder with `load_version(version_root, execution=...)`,
+export with `export_model(...)` (the `export` extra), and prepare models again (manifest schema 3).
+
 ## [3.0.0rc3] - 2026-11-29
 
 flouds-onnx becomes a thin inference library for model versions prepared by flouds-models (flouds-platform ADR-031, P4g). Breaking: there is no compatibility with 2.x or the 3.0.0 pre-releases' store API, and no aliases for removed names.
