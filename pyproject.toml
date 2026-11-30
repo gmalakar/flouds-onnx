@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flouds-onnx"
-version = "3.0.0"
+version = "3.1.0rc1"
 description = "ONNX Runtime inference for model versions prepared by flouds-models"
 readme = { file = "README.md", content-type = "text/markdown" }
 keywords = ["onnx", "onnxruntime", "model-serving", "huggingface", "inference", "flouds", "flouds-onnx"]

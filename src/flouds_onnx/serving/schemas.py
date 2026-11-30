@@ -11,8 +11,8 @@ freezes it at publish (``serving.json`` next to the version's files); runtimes r
 it and apply it exactly. Unknown fields are refused.
 
 Kinds: ``fe`` (embeddings), ``ranker`` (cross-encoder scores), ``sc`` (sequence
-classification), ``s2s`` (seq2seq generation), ``llm`` (generation, seq2seq or
-decoder), ``docling`` (a file bundle for Docling).
+classification), ``tc`` (token classification: entities), ``s2s`` (seq2seq generation),
+``llm`` (generation, seq2seq or decoder), ``docling`` (a file bundle for Docling).
 """
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ OVERRIDABLE: Dict[str, frozenset] = {
     "fe": frozenset({"chunk_size_tokens", "output_dimension"}),
     "ranker": frozenset({"batch_size"}),
     "sc": frozenset(),
+    "tc": frozenset(),
     "s2s": frozenset({"max_new_tokens", "temperature", "top_p", "num_beams"}),
     "llm": frozenset({"max_new_tokens", "temperature", "top_p", "num_beams"}),
     "docling": frozenset(),
@@ -176,6 +177,25 @@ class ClassifierServing(_Encoder):
     score: Score = Field(default_factory=lambda: Score(activation="softmax"))
 
 
+class TokenClassifierServing(_Encoder):
+    """Token classification (named entities): one label per token, joined into spans.
+
+    ``labels`` are the per-token tags (``id2label``). ``scheme`` says how tags become
+    spans: ``bio`` (``B-X`` starts an ``X`` span, ``I-X`` continues it; ``E-``/``S-``
+    are read as ``I-``/``B-``) or ``io`` (adjacent words with the same tag form one
+    span). Words come from the fast tokenizer's word ids; ``aggregation`` turns the
+    scores of a word's sub-tokens into the word's: ``first`` sub-token, ``average``
+    or ``max``. Tags in ``outside_labels`` end a span and are never reported.
+    """
+
+    kind: Literal["tc"] = "tc"
+    labels: List[str] = Field(default_factory=list)
+    scheme: Literal["bio", "io"] = "bio"
+    aggregation: Literal["first", "average", "max"] = "first"
+    outside_labels: List[str] = Field(default_factory=lambda: ["O"])
+    score: Score = Field(default_factory=lambda: Score(activation="softmax"))
+
+
 class _Generator(_Base):
     tokenizer: TokenizerSettings = Field(default_factory=lambda: TokenizerSettings(max_tokens=512))
     prompt_prefix: str = Field(default="", max_length=200)
@@ -203,6 +223,7 @@ ServingConfig = Annotated[
         EmbeddingServing,
         RankerServing,
         ClassifierServing,
+        TokenClassifierServing,
         Seq2SeqServing,
         LlmServing,
         BundleServing,
@@ -211,7 +232,7 @@ ServingConfig = Annotated[
 ]
 
 _ADAPTER: TypeAdapter[Any] = TypeAdapter(ServingConfig)  # pyright: ignore[reportArgumentType]
-ENCODER_KINDS = frozenset({"fe", "ranker", "sc"})
+ENCODER_KINDS = frozenset({"fe", "ranker", "sc", "tc"})
 GENERATOR_KINDS = frozenset({"s2s", "llm"})
 KINDS = frozenset(OVERRIDABLE)
 

@@ -27,7 +27,7 @@ pip install "flouds-onnx[all]"          # export + seq2seq
 ```text
 <version_root>/
 |-- serving.json                 the frozen serving config (flouds_onnx.serving)
-`-- <kind>/<folder>/             kind: fe | ranker | sc | s2s | llm
+`-- <kind>/<folder>/             kind: fe | ranker | sc | tc | s2s | llm
     |-- manifest.json            what the export produced (files only)
     |-- model.onnx ...           ONNX files
     |-- tokenizer.json ...       tokenizer
@@ -40,7 +40,7 @@ pip install "flouds-onnx[all]"          # export + seq2seq
 
 ```python
 from flouds_onnx import ExecutionSettings, load_version, unload_version
-from flouds_onnx.tasks import embed, rerank, classify, generate
+from flouds_onnx.tasks import embed, rerank, classify, extract_entities, generate
 
 model = load_version(
     "/models/fe/minilm/3",
@@ -52,6 +52,8 @@ print(result.dimension, result.vector[:4])
 unload_version("/models/fe/minilm/3")   # evict its cached sessions and tokenizers
 ```
 
+A token classifier (`tc`, 3.1) gives named entities: `extract_entities(model, texts)` returns, per text, the cleaned text and its spans (`label`, `text`, `start`, `end`, `score`); the serving config's `labels`, `scheme` (`bio` or `io`), `aggregation` (`first`, `average`, `max`) and `outside_labels` decide how token tags become spans. It needs a fast tokenizer.
+
 `load_version(version_root, *, serving=None, execution=None)`:
 
 - `serving`: a serving config (object, dict or JSON text) used instead of
@@ -59,7 +61,7 @@ unload_version("/models/fe/minilm/3")   # evict its cached sessions and tokenize
   frozen. Without either, `ModelLoadError`.
 - The model folder is the one folder under `<version_root>/<kind>/` with a
   `manifest.json`; none or several is a `ModelLoadError`.
-- How it loads follows from the serving config alone: `fe`, `ranker` and `sc` load
+- How it loads follows from the serving config alone: `fe`, `ranker`, `sc` and `tc` load
   `onnx_file` (which must be inside the model folder) as an
   `onnxruntime.InferenceSession`; `s2s` and a seq2seq `llm` load
   `ORTModelForSeq2SeqLM` (without the KV cache); a decoder `llm` loads

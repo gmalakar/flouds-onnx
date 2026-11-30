@@ -8,7 +8,7 @@ flouds_onnx.runtime.strategy
 SessionStrategy and strategy_for_serving(): how a version is loaded follows from its
 serving config alone.
 
-  kind fe | ranker | sc                 -> ORT_INFERENCE_SESSION (one graph, onnx_file)
+  kind fe | ranker | sc | tc            -> ORT_INFERENCE_SESSION (one graph, onnx_file)
   kind s2s, or llm with strategy seq2seq -> ORT_SEQ2SEQ_LM (ORTModelForSeq2SeqLM)
   kind llm with strategy decoder         -> ORT_CAUSAL_LM (ORTModelForCausalLM)
   anything else (docling bundles)        -> ValueError, nothing to load
@@ -18,7 +18,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any
 
-_ENCODER_ONLY_TYPES = {"fe", "sc", "ranker"}
+_ENCODER_ONLY_TYPES = {"fe", "sc", "tc", "ranker"}
 
 
 class SessionStrategy(str, Enum):

@@ -102,3 +102,13 @@ def logits(width: int) -> bytes:
     inits = _floats("cols", [1, width], [float(j + 1) for j in range(width)]) + _int64s("sum_axes", [1], [1])
     out = _value_info(12, "logits", FLOAT, ["b", width])
     return _model(nodes + inits + _IDS + _MASK + out)
+
+
+def token_table(table: List[List[float]]) -> bytes:
+    """tags[b, s, L] = table[input_ids] (Gather): fixed tag logits per token id, for
+    token classification."""
+    width = len(table[0])
+    nodes = _node("Gather", ["table", "input_ids"], ["tags"])
+    inits = _floats("table", [len(table), width], [v for row in table for v in row])
+    out = _value_info(12, "tags", FLOAT, ["b", "s", width])
+    return _model(nodes + inits + _IDS + out)

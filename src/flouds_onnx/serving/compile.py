@@ -31,6 +31,7 @@ from flouds_onnx.serving.schemas import (
     RankerServing,
     Score,
     Seq2SeqServing,
+    TokenClassifierServing,
     TokenizerSettings,
     parse_serving,
 )
@@ -88,13 +89,17 @@ def _base_serving(kind: str, hf: Dict[str, Any], bundle: Optional[List[str]]) ->
             tokenizer=TokenizerSettings(max_tokens=max_tokens),
             chunking=Chunking(strategy="sentence"),
         )
-    if kind in ("ranker", "sc"):
+    if kind in ("ranker", "sc", "tc"):
         tokenizer = TokenizerSettings(max_tokens=_cap(512, hf))
         if kind == "ranker":
             single = int(hf.get("num_labels") or len(hf.get("id2label") or {}) or 1) == 1
             return RankerServing(onnx_file="model.onnx", tokenizer=tokenizer, score=Score(logit_index=0 if single else -1))
         id2label = hf.get("id2label") or {}
         labels = [str(id2label[k]) for k in sorted(id2label, key=lambda k: int(k))] if id2label else []
+        if kind == "tc":
+            # Tags with a B-/I- prefix are BIO; plain tags join adjacent equal words.
+            bio = any(label[:2] in ("B-", "I-") for label in labels)
+            return TokenClassifierServing(onnx_file="model.onnx", tokenizer=tokenizer, labels=labels, scheme="bio" if bio else "io")
         return ClassifierServing(onnx_file="model.onnx", tokenizer=tokenizer, labels=labels)
     if kind in ("s2s", "llm"):
         tokenizer = TokenizerSettings(max_tokens=_cap(512, hf))
@@ -200,6 +205,10 @@ def resolve_serving(config: Any, io_signature: Dict[str, Any]) -> Tuple[Any, Lis
                 problems.append(f"output '{output}' is already pooled (rank 2): set pooling to none")
         if rank == 3 and config.pooling == "none":
             problems.append(f"output '{output}' has one vector per token (rank 3): choose a pooling")
+    if config.kind == "tc" and output in outputs:
+        rank = len(outputs[output].get("shape") or [])
+        if rank and rank != 3:
+            problems.append(f"output '{output}' must have one score row per token (rank 3), not rank {rank}")
     return config.model_copy(update=updates), problems
 
 

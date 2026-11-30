@@ -7,6 +7,16 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.1.0rc1] - 2026-11-30
+
+Token classification (named entities) for flouds-platform W9. Additive: every 3.0 serving config and call works unchanged.
+
+### Added
+
+- Serving kind `tc` (`TokenClassifierServing`): an encoder config with `labels` (per-token tags, from `id2label`), `scheme` (`bio`: `B-X` starts and `I-X` continues an `X` span, `E-`/`S-` read as end/single; `io`: adjacent words with the same tag join), `aggregation` (`first`, `average`, `max`: a word's score from its sub-tokens), `outside_labels` (default `["O"]`) and `score.activation` (default softmax). No request overrides. `default_serving("tc", hf_config=...)` takes the labels from `id2label` and picks `bio` when they carry `B-`/`I-` prefixes; `resolve_serving` reports an output that is not rank 3.
+- Task `flouds_onnx.tasks.extract_entities(loaded, texts)` -> one `Entities(text, entities)` per text, each `Entity(label, text, start, end, score)` with character offsets into the cleaned text (the config's `cleanup` applies). Words come from the fast tokenizer's word ids; a slow tokenizer is refused (`TaskError`). Inputs are truncated to `tokenizer.max_tokens`.
+- `tc` loads like the other encoders (`ORT_INFERENCE_SESSION`).
+
 ## [3.0.0] - 2026-11-29
 
 First stable 3.0.0, the same code as 3.0.0rc3 (flouds-platform ADR-031). flouds-onnx is the inference
