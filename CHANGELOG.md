@@ -7,6 +7,10 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-02
+
+Final release of 3.1.0rc1, unchanged apart from more tests (entity extraction edge cases: BIOES tags, outside labels, padding, truncation).
+
 ## [3.1.0rc1] - 2026-11-30
 
 Token classification (named entities) for flouds-platform W9. Additive: every 3.0 serving config and call works unchanged.

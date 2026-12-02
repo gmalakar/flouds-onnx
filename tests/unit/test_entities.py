@@ -185,3 +185,65 @@ def test_tc_serving_defaults_resolution_and_strategy():
     assert problems and "rank 3" in problems[0]
     with pytest.raises(ValueError):
         parse_serving({"kind": "tc", "onnx_file": "m.onnx", "request_overrides": {"top_k": {"max": 3}}})
+
+
+def _tagged(tmp_path, words, labels, **kw):
+    """A loaded tc model whose vocabulary is ``words`` (``{word: tag}``) over ``labels``."""
+    vocab = ["[PAD]", "[UNK]", *words]
+    tags = {"[PAD]": labels[0], "[UNK]": labels[0], **words}
+    table = [[4.0 if t == tags[w] else 0.0 for t in labels] for w in vocab]
+    return _loaded(_word_level(tmp_path / "tok", vocab), table, _serving(labels=labels, **kw))
+
+
+def test_bioes_end_and_single_tags_close_spans(tmp_path):
+    labels = ["O", "B-PER", "I-PER", "E-PER", "S-LOC"]
+    words = {"x": "B-PER", "y": "E-PER", "v": "I-PER", "z": "S-LOC", "w": "S-LOC"}
+    loaded = _tagged(tmp_path, words, labels)
+    [result] = extract_entities(loaded, ["x y v z w"])
+    # E- closes "x y"; the I- after it opens its own span; each S- is one span
+    assert [(e.label, e.text) for e in result.entities] == [("PER", "x y"), ("PER", "v"), ("LOC", "z"), ("LOC", "w")]
+
+
+def test_custom_outside_labels_are_never_reported(tmp_path):
+    labels = ["O", "MISC", "PER"]
+    words = {"ann": "PER", "lee": "PER", "jazz": "MISC", "plays": "O"}
+    loaded = _tagged(tmp_path, words, labels, scheme="io", outside_labels=["O", "MISC"])
+    [result] = extract_entities(loaded, ["ann lee plays jazz"])
+    assert [(e.label, e.text) for e in result.entities] == [("PER", "ann lee")]
+
+
+def test_a_batch_of_different_lengths_drops_padding(tmp_path):
+    # "[PAD]" is tagged PER here: padding tokens must still never become entities
+    labels = ["O", "PER"]
+    words = {"ann": "PER", "says": "O", "hi": "O", "to": "O", "everyone": "O"}
+    vocab = ["[PAD]", "[UNK]", *words]
+    table = [[0.0, 4.0] if w in ("[PAD]", "ann") else [4.0, 0.0] for w in vocab]
+    loaded = _loaded(_word_level(tmp_path / "tok", vocab), table, _serving(labels=labels, scheme="io", batch_size=2))
+    short, long = extract_entities(loaded, ["ann", "ann says hi to everyone"])
+    assert [(e.text, e.start, e.end) for e in short.entities] == [("ann", 0, 3)]
+    assert [e.text for e in long.entities] == ["ann"]
+
+
+def test_long_text_is_truncated_to_max_tokens(tmp_path):
+    loaded = _names(tmp_path, tokenizer=TokenizerSettings(max_tokens=2))
+    [result] = extract_entities(loaded, ["ada lovelace lived in london"])
+    assert [e.text for e in result.entities] == ["ada lovelace"]  # london is past the window
+
+
+def test_a_slow_tokenizer_is_refused(tmp_path):
+    class Slow:
+        is_fast = False
+        truncation_side = "right"
+
+    loaded = _names(tmp_path)
+    slow = LoadedModel(
+        model_name="tiny-ner",
+        model_for="tc",
+        model_dir=".",
+        tokenizer=Slow(),
+        session_strategy=SessionStrategy.ORT_INFERENCE_SESSION,
+        session=loaded.session,
+        serving=loaded.serving,
+    )
+    with pytest.raises(TaskError, match="fast tokenizer"):
+        extract_entities(slow, ["ada"])
