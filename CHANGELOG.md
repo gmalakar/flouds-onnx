@@ -7,6 +7,10 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-10
+
+Final release of 3.2.0rc1, unchanged: text pairs for sequence classifiers (`classify(..., text_pairs=...)`).
+
 ## [3.2.0rc1] - 2026-12-10
 
 Text pairs for sequence classifiers (flouds-platform ADR-060, model-based grounding). Additive: every 3.1 call works unchanged.
