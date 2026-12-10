@@ -7,6 +7,14 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.2.0rc1] - 2026-12-10
+
+Text pairs for sequence classifiers (flouds-platform ADR-060, model-based grounding). Additive: every 3.1 call works unchanged.
+
+### Added
+
+- `flouds_onnx.tasks.classify(loaded, texts, *, text_pairs=None)`: with `text_pairs` (one per text), each (text, text_pairs[i]) pair is encoded as the model's two segments (`token_type_ids` where the graph takes them), so an NLI cross-encoder gives per-label scores for (premise, hypothesis), labels from `id2label` (`entailment` / `neutral` / `contradiction`). Both sides get the config's `cleanup`; a pair longer than `tokenizer.max_tokens` is cut from its longer side (`longest_first`). A `text_pairs` of another length than `texts` is a `TaskError`.
+
 ## [3.1.0] - 2026-12-02
 
 Final release of 3.1.0rc1, unchanged apart from more tests (entity extraction edge cases: BIOES tags, outside labels, padding, truncation).

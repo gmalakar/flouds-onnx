@@ -309,6 +309,42 @@ def test_classify_softmax_labels(tmp_path):
     assert dashed.scores == plain.scores
 
 
+def _nli(**kw):
+    base = {
+        "onnx_file": "model.onnx",
+        "inputs": {"input_ids": "input_ids", "attention_mask": "attention_mask"},
+        "output": "logits",
+        "labels": ["contradiction", "entailment", "neutral"],
+        "tokenizer": TokenizerSettings(max_tokens=16),
+    }
+    base.update(kw)
+    return ClassifierServing(**base)
+
+
+def test_classify_text_pairs_encode_both_segments(tmp_path):
+    """A pair is encoded as two segments (this tokenizer adds no special tokens, so a pair
+    reads like its two texts joined), in the texts' order, through every batch."""
+    loaded = _loaded(tmp_path, _logits_session(3), _nli(batch_size=2), "sc")
+    pairs = classify(loaded, ["a", "c", "<b>e</b>"], text_pairs=["b", "d\u2013a", "a"])
+    joined = classify(loaded, ["a b", "c d-a", "e a"])
+    assert [p.scores for p in pairs] == [j.scores for j in joined]
+    assert all(p.label == "neutral" for p in pairs)
+    assert classify(loaded, [], text_pairs=[]) == []
+
+
+def test_classify_text_pairs_cut_the_longer_side(tmp_path):
+    loaded = _loaded(tmp_path, _logits_session(3), _nli(tokenizer=TokenizerSettings(max_tokens=3)), "sc")
+    [cut] = classify(loaded, ["a b c d"], text_pairs=["e"])
+    [kept] = classify(loaded, ["a b e"])
+    assert cut.scores == kept.scores
+
+
+def test_classify_text_pairs_must_match_the_texts(tmp_path):
+    loaded = _loaded(tmp_path, _logits_session(3), _nli(), "sc")
+    with pytest.raises(TaskError, match="2 texts but 1 text_pairs"):
+        classify(loaded, ["a", "b"], text_pairs=["c"])
+
+
 def test_a_task_refuses_the_wrong_kind(tmp_path):
     loaded = _loaded(tmp_path, _logits_session(1), _ranker(), "ranker")
     with pytest.raises(TaskError, match="cannot do this"):

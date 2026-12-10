@@ -12,6 +12,10 @@ truncated to ``tokenizer.max_tokens``; for a ranker the passage is cut before th
 Queries, passages and texts get the config's ``cleanup`` (NFKC, dashes, HTML, whitespace)
 before lowercasing, like the text an embedding model stored.
 
+A classifier also scores text pairs (``text_pairs``), encoded as the model's two segments:
+an NLI model gives entailment / neutral / contradiction for (premise, hypothesis). A pair
+too long for ``tokenizer.max_tokens`` is cut from its longer side (the premise, usually).
+
 Request overrides (D4): ``batch_size`` for a ranker, when the version allows it.
 """
 from __future__ import annotations
@@ -69,17 +73,26 @@ def classify(
     loaded: Any,
     texts: Sequence[str],
     *,
+    text_pairs: Optional[Sequence[str]] = None,
     serving: Any = None,
     overrides: Optional[Mapping[str, Any]] = None,
 ) -> List[Classification]:
-    """The label and per-label scores of each text."""
+    """The label and per-label scores of each text, or of each (text, text_pairs[i]) pair."""
     config = serving_for(loaded, serving, ("sc",))
     require_resolved(config)
     check_overrides(config, overrides)
+    if text_pairs is not None and len(text_pairs) != len(texts):
+        raise TaskError(f"{len(texts)} texts but {len(text_pairs)} text_pairs")
     tokenizer = prepare_tokenizer(loaded, config)
+    firsts = [_prepare(config, t) for t in texts]
+    seconds = [_prepare(config, t) for t in text_pairs] if text_pairs is not None else None
+    kwargs: Dict[str, Any] = {"padding": True, "max_length": config.tokenizer.max_tokens, "return_tensors": "np"}
     results: List[Classification] = []
-    for batch in batches([_prepare(config, t) for t in texts], config.batch_size):
-        encoded = tokenizer(batch, padding=True, truncation=True, max_length=config.tokenizer.max_tokens, return_tensors="np")
+    for batch in batches(list(range(len(firsts))), config.batch_size):
+        if seconds is None:
+            encoded = tokenizer([firsts[i] for i in batch], truncation=True, **kwargs)
+        else:
+            encoded = tokenizer([firsts[i] for i in batch], [seconds[i] for i in batch], truncation="longest_first", **kwargs)
         logits = np.asarray(run_encoder(loaded, config, encoder_feed(config, encoded)), dtype=np.float64)
         if logits.ndim == 1:
             logits = logits[:, None]

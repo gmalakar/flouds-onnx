@@ -54,6 +54,8 @@ unload_version("/models/fe/minilm/3")   # evict its cached sessions and tokenize
 
 A token classifier (`tc`, 3.1) gives named entities: `extract_entities(model, texts)` returns, per text, the cleaned text and its spans (`label`, `text`, `start`, `end`, `score`); the serving config's `labels`, `scheme` (`bio` or `io`), `aggregation` (`first`, `average`, `max`) and `outside_labels` decide how token tags become spans. It needs a fast tokenizer.
 
+A sequence classifier (`sc`) scores texts, or text pairs (3.2): `classify(model, premises, text_pairs=hypotheses)` encodes each pair as the model's two segments, so an NLI model gives `entailment` / `neutral` / `contradiction` (labels from `id2label`). A pair longer than `tokenizer.max_tokens` is cut from its longer side.
+
 `load_version(version_root, *, serving=None, execution=None)`:
 
 - `serving`: a serving config (object, dict or JSON text) used instead of
