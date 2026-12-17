@@ -11,11 +11,16 @@ Embeddings from an ``fe`` version, exactly as its serving config says:
    lowercasing when ``tokenizer.lowercase`` is set;
 2. chunking by tokens: ``token`` windows (with overlap), or ``sentence`` /
    ``paragraph`` units packed into chunks of at most ``size_tokens`` (a unit longer
-   than that is split into token windows), or ``none`` (one chunk, truncated);
-3. one ``session.run`` per ``batch_size`` chunks across all texts;
-4. pooling over the attention mask, then ``output_dimension`` (matryoshka) and L2
+   than that is split into token windows), or ``none`` (one chunk, truncated); the
+   tokens of the prompt (below) count toward each chunk's size;
+3. the prompt for the caller's ``input_type`` (``prompts.query`` or
+   ``prompts.passage``, e.g. e5's ``query: ``) before every chunk; none when the
+   caller gives no ``input_type`` or the config has no such prompt. The returned
+   chunk texts are without it;
+4. one ``session.run`` per ``batch_size`` chunks across all texts;
+5. pooling over the attention mask, then ``output_dimension`` (matryoshka) and L2
    normalisation;
-5. ``join``: the chunk vectors' mean or max (normalised again), or none.
+6. ``join``: the chunk vectors' mean or max (normalised again), or none.
 
 Request overrides (D4): ``chunk_size_tokens`` and ``output_dimension``, when the
 version allows them.
@@ -23,7 +28,7 @@ version allows them.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -39,6 +44,9 @@ from flouds_onnx.tasks._common import (
     serving_for,
 )
 from flouds_onnx.tasks.text import clean_text, split_units
+
+InputType = Literal["query", "passage"]
+INPUT_TYPES: Tuple[str, ...] = ("query", "passage")
 
 
 @dataclass(frozen=True)
@@ -62,17 +70,27 @@ def embed(
     *,
     serving: Any = None,
     overrides: Optional[Mapping[str, Any]] = None,
+    input_type: Optional[InputType] = None,
 ) -> List[Embedding]:
     """Embed *texts* with the version's serving config (or *serving*).
 
+    *input_type* says what the texts are: ``query`` (a search query) or ``passage``
+    (a document to index); the config's prompt for it goes before every chunk. None:
+    no prompt.
+
     Raises:
-        TaskError: An empty text, a refused override or a config that cannot run.
+        TaskError: An empty text, an unknown input_type, a refused override or a
+            config that cannot run.
     """
+    if input_type is not None and input_type not in INPUT_TYPES:
+        raise TaskError(f"input_type must be one of {list(INPUT_TYPES)}, not '{input_type}'")
     config = serving_for(loaded, serving, ("fe",))
     require_resolved(config)
     accepted = check_overrides(config, overrides)
     output_dimension = _output_dimension(config, accepted.get("output_dimension"))
     tokenizer = prepare_tokenizer(loaded, config)
+    prompt = getattr(config.prompts, input_type) if input_type else ""
+    reserved = len(_ids(tokenizer, prompt)) if prompt else 0
 
     chunked: List[List[str]] = []
     for text in texts:
@@ -81,9 +99,11 @@ def embed(
             cleaned = cleaned.lower()
         if not cleaned:
             raise TaskError("Nothing to embed: the text is empty after cleanup")
-        chunked.append(_chunks(tokenizer, config, cleaned, accepted.get("chunk_size_tokens")))
+        chunked.append(_chunks(tokenizer, config, cleaned, accepted.get("chunk_size_tokens"), reserved))
 
     flat = [chunk for chunks in chunked for chunk in chunks]
+    if prompt:
+        flat = [prompt + _fit(tokenizer, config, chunk, reserved) for chunk in flat]
     vectors: List[np.ndarray] = []
     for batch in batches(flat, config.batch_size):
         encoded = tokenizer(
@@ -139,13 +159,14 @@ def _join(vectors: np.ndarray, how: str, normalize: bool) -> Optional[np.ndarray
 # ---------------------------------------------------------------- chunking
 
 
-def _chunks(tokenizer: Any, config: Any, text: str, size_override: Optional[int]) -> List[str]:
+def _chunks(tokenizer: Any, config: Any, text: str, size_override: Optional[int], reserved: int) -> List[str]:
+    """*text* in chunks that fit with *reserved* (the prompt's) tokens added."""
     strategy = config.chunking.strategy
     if strategy == "none":
         return [text]
     size = int(size_override or config.chunking.size_tokens or config.tokenizer.max_tokens)
     size = min(size, config.tokenizer.max_tokens)
-    budget = max(1, size - _special_count(tokenizer))
+    budget = max(1, size - _special_count(tokenizer) - reserved)
     if strategy == "token":
         return _token_windows(tokenizer, text, budget, config.chunking.overlap_tokens)
     chunks: List[str] = []
@@ -167,6 +188,24 @@ def _chunks(tokenizer: Any, config: Any, text: str, size_override: Optional[int]
     if current:
         chunks.append(" ".join(current))
     return chunks or [text]
+
+
+def _fit(tokenizer: Any, config: Any, chunk: str, reserved: int) -> str:
+    """*chunk* cut to the tokens left after the prompt, from the side the config
+    truncates, so the tokenizer's own truncation never cuts the prompt off (only
+    chunking ``none`` gives chunks that can be too long)."""
+    budget = max(1, config.tokenizer.max_tokens - _special_count(tokenizer) - reserved)
+    left = config.tokenizer.truncation == "left"
+    spans = _offsets(tokenizer, chunk)
+    if spans is not None:
+        if len(spans) <= budget:
+            return chunk
+        part = spans[-budget:] if left else spans[:budget]
+        return chunk[part[0][0] : part[-1][1]]
+    ids = _ids(tokenizer, chunk)
+    if len(ids) <= budget:
+        return chunk
+    return str(tokenizer.decode(ids[-budget:] if left else ids[:budget]))
 
 
 def _special_count(tokenizer: Any) -> int:

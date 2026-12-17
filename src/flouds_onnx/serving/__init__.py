@@ -7,7 +7,7 @@ flouds_onnx.serving
 ~~~~~~~~~~~~~~~~~~~
 How a model version is served: the serving config schemas (one per kind), the
 defaults a new version starts with, resolution against the graph's IO signature,
-pooling and normalisation, and ``serving.json`` (flouds-platform ADR-031).
+pooling and normalisation, embedding prompts, and ``serving.json`` (flouds-platform ADR-031).
 """
 from flouds_onnx.serving.compile import (
     default_serving,
@@ -33,6 +33,7 @@ from flouds_onnx.serving.schemas import (
     Generation,
     LlmServing,
     OverrideRule,
+    Prompts,
     RankerServing,
     Score,
     Seq2SeqServing,
@@ -56,6 +57,7 @@ __all__ = [
     "LlmServing",
     "OVERRIDABLE",
     "OverrideRule",
+    "Prompts",
     "RankerServing",
     "SCHEMA_VERSION",
     "SERVING_FILE",

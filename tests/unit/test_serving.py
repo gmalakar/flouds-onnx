@@ -112,6 +112,44 @@ class TestDefaults:
             default_serving("vlm")
 
 
+class TestPrompts:
+    def test_no_sentence_transformers_prompts_means_no_prompts(self):
+        for st in (None, {}, {"__version__": {"sentence_transformers": "2.0.0"}}, {"prompts": "query: "}):
+            serving = default_serving("fe", st_config=st)
+            assert serving.prompts.query == "" and serving.prompts.passage == ""
+
+    def test_e5_nomic_and_bge_prompts(self):
+        e5 = default_serving("fe", st_config={"prompts": {"query": "query: ", "passage": "passage: "}})
+        assert (e5.prompts.query, e5.prompts.passage) == ("query: ", "passage: ")
+        nomic = default_serving(
+            "fe",
+            st_config={"prompts": {"query": "search_query: ", "document": "search_document: ", "clustering": "clustering: "}},
+        )
+        assert (nomic.prompts.query, nomic.prompts.passage) == ("search_query: ", "search_document: ")
+        instruction = "Represent this sentence for searching relevant passages: "
+        bge = default_serving("fe", st_config={"prompts": {"query": instruction, "text": ""}, "default_prompt_name": None})
+        assert (bge.prompts.query, bge.prompts.passage) == (instruction, "")
+
+    def test_overrides_win_and_other_kinds_have_no_prompts(self):
+        serving = default_serving(
+            "fe",
+            st_config={"prompts": {"query": "query: ", "passage": "passage: "}},
+            overrides={"prompts": {"passage": ""}},
+        )
+        assert (serving.prompts.query, serving.prompts.passage) == ("query: ", "")
+        assert not hasattr(default_serving("ranker", st_config={"prompts": {"query": "q: "}}), "prompts")
+        with pytest.raises(ValidationError):
+            default_serving("fe", overrides={"prompts": {"title": "title: "}})
+        with pytest.raises(ValidationError):
+            default_serving("fe", overrides={"prompts": {"query": "x" * 501}})
+
+    def test_a_config_without_prompts_still_parses(self):
+        data = default_serving("fe").model_dump(mode="json")
+        del data["prompts"]
+        serving = parse_serving(data)
+        assert serving.prompts.query == "" and serving.prompts.passage == ""
+
+
 class TestDefaultOverrides:
     def test_overrides_are_merged_field_by_field(self):
         config = default_serving(

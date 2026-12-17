@@ -6,7 +6,8 @@
 flouds_onnx.serving.compile
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Build the serving config a new version starts with (from the Hugging Face
-``config.json`` and fixed defaults, plus caller overrides), resolve it against the
+``config.json``, the sentence-transformers ``config_sentence_transformers.json`` and
+fixed defaults, plus caller overrides), resolve it against the
 graph's IO signature, and the small numeric steps every runtime applies the same way (pooling,
 L2 normalisation). Also reading/writing ``serving.json`` and its hash.
 """
@@ -28,6 +29,7 @@ from flouds_onnx.serving.schemas import (
     EmbeddingServing,
     Generation,
     LlmServing,
+    Prompts,
     RankerServing,
     Score,
     Seq2SeqServing,
@@ -39,6 +41,8 @@ from flouds_onnx.serving.schemas import (
 _KNOWN_INPUTS = ("input_ids", "attention_mask", "token_type_ids", "position_ids")
 _EMBEDDING_OUTPUTS = ("last_hidden_state", "token_embeddings", "sentence_embedding")
 _SCORE_OUTPUTS = ("logits", "scores")
+# sentence-transformers prompt names that mean "a passage to index", in order of preference
+_PASSAGE_PROMPTS = ("passage", "document", "doc")
 
 
 def _max_positions(hf_config: Dict[str, Any]) -> Optional[int]:
@@ -77,7 +81,21 @@ def _default_request_overrides(kind: str, data: Dict[str, Any]) -> Dict[str, Any
     return {}
 
 
-def _base_serving(kind: str, hf: Dict[str, Any], bundle: Optional[List[str]]) -> Any:
+def _prompts(st_config: Dict[str, Any]) -> Prompts:
+    """The query/passage prompts of a sentence-transformers config (its ``prompts``)."""
+    prompts = st_config.get("prompts")
+    if not isinstance(prompts, dict):
+        return Prompts()
+
+    def text(name: str) -> str:
+        value = prompts.get(name)
+        return value if isinstance(value, str) else ""
+
+    passage = next((text(name) for name in _PASSAGE_PROMPTS if text(name)), "")
+    return Prompts(query=text("query"), passage=passage)
+
+
+def _base_serving(kind: str, hf: Dict[str, Any], st: Dict[str, Any], bundle: Optional[List[str]]) -> Any:
     if kind == "fe":
         max_tokens = _cap(256, hf)
         dimension = hf.get("hidden_size") or hf.get("d_model")
@@ -88,6 +106,7 @@ def _base_serving(kind: str, hf: Dict[str, Any], bundle: Optional[List[str]]) ->
             dimension=int(dimension) if dimension else None,
             tokenizer=TokenizerSettings(max_tokens=max_tokens),
             chunking=Chunking(strategy="sentence"),
+            prompts=_prompts(st),
         )
     if kind in ("ranker", "sc", "tc"):
         tokenizer = TokenizerSettings(max_tokens=_cap(512, hf))
@@ -116,6 +135,7 @@ def default_serving(
     kind: str,
     *,
     hf_config: Optional[Dict[str, Any]] = None,
+    st_config: Optional[Dict[str, Any]] = None,
     bundle: Optional[List[str]] = None,
     overrides: Optional[Dict[str, Any]] = None,
 ) -> Any:
@@ -123,7 +143,10 @@ def default_serving(
 
         Defaults come from the Hugging Face ``config.json`` (*hf_config*: max tokens capped
         by the model's positions, the embedding dimension, ranker logits, classifier
-        labels, the llm strategy) and fixed values. *overrides*, a partial serving config of
+        labels, the llm strategy), the sentence-transformers config (*st_config*, the
+        model's ``config_sentence_transformers.json``: an ``fe`` model's ``prompts.query``
+        and ``prompts.passage`` from its ``query`` and ``passage`` / ``document`` / ``doc``
+        prompts) and fixed values. *overrides*, a partial serving config of
         this kind (``{"tokenizer": {"max_tokens": 128}, "pooling": "cls"}``), is merged over
         them, nested objects field by field (``request_overrides``, when given, replaces the
     defaults as a whole). When it changes ``tokenizer.max_tokens`` or
@@ -134,7 +157,7 @@ def default_serving(
         reads the IO signature. Raises ``pydantic.ValidationError`` for unknown fields, a
         different kind or invalid values, and ValueError for an unknown kind.
     """
-    base = _base_serving(kind, dict(hf_config or {}), bundle)
+    base = _base_serving(kind, dict(hf_config or {}), dict(st_config or {}), bundle)
     data = base.model_dump(mode="json")
     data["request_overrides"] = _default_request_overrides(kind, data)
     if overrides:

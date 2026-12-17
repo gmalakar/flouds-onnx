@@ -7,6 +7,16 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.3.0rc1] - 2026-12-17
+
+Query and passage prompts for embedding models trained with instruction prefixes (e5, nomic, bge, arctic, mxbai). Additive: every 3.2 serving config and call works unchanged.
+
+### Added
+
+- `EmbeddingServing.prompts` (`Prompts(query="", passage="")`, at most 500 characters each): the text put before a search query or a passage. A `serving.json` without it parses with empty prompts.
+- `default_serving(..., st_config=...)`: the model's `config_sentence_transformers.json`; an `fe` model's `prompts.query` comes from its `query` prompt and `prompts.passage` from `passage`, `document` or `doc`. `overrides` still win.
+- `flouds_onnx.tasks.embed(..., input_type="query" | "passage")` (`InputType`, `INPUT_TYPES`): the config's prompt for it goes before every chunk, after cleanup and lowercasing. Its tokens count toward the chunk size, and with chunking `none` the text is cut so the prompt survives truncation. Returned chunk texts are without the prompt. No `input_type`, or an empty prompt: no prompt, as before. Another value is a `TaskError`.
+
 ## [3.2.0] - 2026-12-10
 
 Final release of 3.2.0rc1, unchanged: text pairs for sequence classifiers (`classify(..., text_pairs=...)`).

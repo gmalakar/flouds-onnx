@@ -52,6 +52,8 @@ print(result.dimension, result.vector[:4])
 unload_version("/models/fe/minilm/3")   # evict its cached sessions and tokenizers
 ```
 
+Embedding models trained with instruction prefixes (3.3) need to know whether a text is a search query or a passage to index: `embed(model, ["what is flouds?"], input_type="query")` or `input_type="passage"` puts the serving config's `prompts.query` / `prompts.passage` before every chunk (e5 `query: ` / `passage: `, nomic `search_query: ` / `search_document: `, bge's query instruction). The prompt's tokens count toward the chunk size and survive truncation; the returned chunk texts are without it. Without `input_type`, or with an empty prompt, nothing is added, as before.
+
 A token classifier (`tc`, 3.1) gives named entities: `extract_entities(model, texts)` returns, per text, the cleaned text and its spans (`label`, `text`, `start`, `end`, `score`); the serving config's `labels`, `scheme` (`bio` or `io`), `aggregation` (`first`, `average`, `max`) and `outside_labels` decide how token tags become spans. It needs a fast tokenizer.
 
 A sequence classifier (`sc`) scores texts, or text pairs (3.2): `classify(model, premises, text_pairs=hypotheses)` encodes each pair as the model's two segments, so an NLI model gives `entailment` / `neutral` / `contradiction` (labels from `id2label`). A pair longer than `tokenizer.max_tokens` is cut from its longer side.
@@ -100,6 +102,7 @@ from flouds_onnx.serving import default_serving, resolve_serving, write_serving
 serving = default_serving(
     "fe",
     hf_config=hf_config,                              # the model's config.json
+    st_config=st_config,                              # config_sentence_transformers.json, if any
     overrides={"tokenizer": {"max_tokens": 128}, "pooling": "cls"},
 )
 serving, problems = resolve_serving(serving, io_signature)   # fills inputs/output
@@ -108,7 +111,9 @@ write_serving(version_root, serving)
 
 `default_serving` takes its defaults from the Hugging Face config (max tokens capped by
 the model's positions, the embedding dimension, ranker logits, classifier labels,
-seq2seq or decoder `llm`) and fixed values; `overrides` is a partial config of that
+seq2seq or decoder `llm`), from `st_config` (the model's
+`config_sentence_transformers.json`: an `fe` model's `prompts.query` from its `query`
+prompt and `prompts.passage` from `passage`, `document` or `doc`) and fixed values; `overrides` is a partial config of that
 kind merged over them and validated (unknown fields raise `pydantic.ValidationError`).
 
 ## Exporting

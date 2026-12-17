@@ -99,6 +99,15 @@ class Chunking(_Closed):
         return self
 
 
+class Prompts(_Closed):
+    """Text put before each input of an embedding model trained with instruction
+    prefixes (e5 ``query: `` / ``passage: ``, nomic ``search_query: ``, bge's query
+    instruction). The caller says which applies (``input_type``); empty: none."""
+
+    query: str = Field(default="", max_length=500, description="Before a search query")
+    passage: str = Field(default="", max_length=500, description="Before a passage (document) to index")
+
+
 class Generation(_Closed):
     max_new_tokens: int = Field(default=256, ge=1, le=32768)
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
@@ -155,6 +164,7 @@ class EmbeddingServing(_Encoder):
     dimension: Optional[int] = Field(default=None, ge=1, description="Measured at validation")
     matryoshka_dims: List[int] = Field(default_factory=list, description="Smaller dimensions the model was trained for")
     chunking: Chunking = Field(default_factory=Chunking)
+    prompts: Prompts = Field(default_factory=Prompts)
 
     @model_validator(mode="after")
     def _dims(self) -> "EmbeddingServing":

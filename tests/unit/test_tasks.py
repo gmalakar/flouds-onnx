@@ -23,6 +23,7 @@ from flouds_onnx.serving import (  # noqa: E402
     Generation,
     LlmServing,
     OverrideRule,
+    Prompts,
     RankerServing,
     Score,
     Seq2SeqServing,
@@ -235,6 +236,55 @@ def test_embed_uses_a_tokenizer_per_thread(tmp_path):
     worker.join()
     embed(loaded, ["hello"])
     assert len(set(made)) == 2
+
+
+def _vector(*words):
+    return np.mean([[(VOCAB.index(w) + 1) * s for s in SCALE] for w in words], axis=0)
+
+
+def test_embed_without_input_type_adds_no_prompt(tmp_path):
+    plain = _loaded(tmp_path, _encoder_session(), _fe(), "fe")
+    prompted = _loaded(tmp_path, _encoder_session(), _fe(prompts=Prompts(query="q ", passage="q ")), "fe")
+    [before] = embed(plain, ["hello world"])
+    [after] = embed(prompted, ["hello world"])
+    assert np.allclose(before.vector, after.vector) and np.allclose(after.vector, _vector("hello", "world"))
+    # A config without the prompt for this input type: no prompt either.
+    [passage] = embed(_loaded(tmp_path, _encoder_session(), _fe(prompts=Prompts(query="q ")), "fe"), ["hello world"], input_type="passage")
+    assert np.allclose(passage.vector, before.vector)
+
+
+def test_embed_puts_the_prompt_before_the_text(tmp_path):
+    loaded = _loaded(tmp_path, _encoder_session(), _fe(prompts=Prompts(query="q ", passage="a ")), "fe")
+    [query] = embed(loaded, ["hello world"], input_type="query")
+    assert np.allclose(query.vector, _vector("q", "hello", "world"))
+    assert [c.text for c in query.chunks] == ["hello world"]
+    [passage] = embed(loaded, ["hello world"], input_type="passage")
+    assert np.allclose(passage.vector, _vector("a", "hello", "world"))
+    with pytest.raises(TaskError, match="input_type"):
+        embed(loaded, ["hello"], input_type="document")  # type: ignore[arg-type]
+
+
+def test_embed_prompt_tokens_count_toward_the_chunk_size(tmp_path):
+    serving = _fe(
+        chunking=Chunking(strategy="token", size_tokens=8, join="none"),
+        prompts=Prompts(passage="q "),
+    )
+    loaded = _loaded(tmp_path, _encoder_session(), serving, "fe")
+    [plain] = embed(loaded, ["a b c d e a b c d e"])
+    assert [c.text for c in plain.chunks] == ["a b c d e a b c", "d e"]
+    [result] = embed(loaded, ["a b c d e a b c d e"], input_type="passage")
+    assert [c.text for c in result.chunks] == ["a b c d e a b", "c d e"]
+    assert np.allclose(result.chunks[1].vector, _vector("q", "c", "d", "e"))
+
+
+def test_embed_prompt_survives_truncation(tmp_path):
+    right = _fe(tokenizer=TokenizerSettings(max_tokens=4), prompts=Prompts(query="q "))
+    [result] = embed(_loaded(tmp_path, _encoder_session(), right, "fe"), ["a b c d e"], input_type="query")
+    assert np.allclose(result.vector, _vector("q", "a", "b", "c"))
+    assert [c.text for c in result.chunks] == ["a b c d e"]
+    left = _fe(tokenizer=TokenizerSettings(max_tokens=4, truncation="left"), prompts=Prompts(query="q "))
+    [result] = embed(_loaded(tmp_path, _encoder_session(), left, "fe"), ["a b c d e"], input_type="query")
+    assert np.allclose(result.vector, _vector("q", "c", "d", "e"))
 
 
 # ---------------------------------------------------------------- rerank / classify
