@@ -7,6 +7,10 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-17
+
+Final release of 3.3.0rc1, unchanged: query and passage prompts for embedding models (`EmbeddingServing.prompts`, `default_serving(..., st_config=...)`, `embed(..., input_type=...)`).
+
 ## [3.3.0rc1] - 2026-12-17
 
 Query and passage prompts for embedding models trained with instruction prefixes (e5, nomic, bge, arctic, mxbai). Additive: every 3.2 serving config and call works unchanged.
