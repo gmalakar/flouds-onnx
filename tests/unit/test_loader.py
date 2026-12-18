@@ -184,6 +184,18 @@ class TestExecutionSettings:
         options = ExecutionSettings(intra_op_threads=3).session_options()
         assert options is not None and options.intra_op_num_threads == 3
 
+    def test_the_cpu_memory_arena_is_set_only_when_asked(self):
+        """3.4.0: cpu_mem_arena; None keeps ONNX Runtime's default."""
+        assert ExecutionSettings().session_options() is None
+        assert ExecutionSettings(cpu_mem_arena=False).session_options().enable_cpu_mem_arena is False
+        assert ExecutionSettings(cpu_mem_arena=True).session_options().enable_cpu_mem_arena is True
+        assert len({ExecutionSettings(cpu_mem_arena=v).cache_key() for v in (None, True, False)}) == 3
+
+    def test_an_encoder_session_honours_cpu_mem_arena(self, tmp_path):
+        root = _version(tmp_path)
+        model = load_version(root, execution=ExecutionSettings(cpu_mem_arena=False))
+        assert model.session.get_session_options().enable_cpu_mem_arena is False
+
     def test_unavailable_provider_falls_back_to_cpu_unless_strict(self, tmp_path):
         root = _version(tmp_path)
         model = load_version(root, execution=ExecutionSettings(provider="NoSuchExecutionProvider"))
@@ -249,6 +261,27 @@ class TestGenerators:
         assert model._supports_cache_class is False
         load_causal("/m", ExecutionSettings())
         assert calls["ORTModelForCausalLM"][1] == {"local_files_only": True}
+        load_causal("/m", ExecutionSettings(cpu_mem_arena=False))
+        assert calls["ORTModelForCausalLM"][1]["session_options"].enable_cpu_mem_arena is False
+
+    def test_a_decoder_folder_needs_model_onnx_when_it_has_several_graphs(self, tmp_path, monkeypatch):
+        class FakeORT:
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                return types.SimpleNamespace(path=path)
+
+        module = types.ModuleType("optimum.onnxruntime")
+        module.ORTModelForCausalLM = FakeORT  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "optimum", types.ModuleType("optimum"))
+        monkeypatch.setitem(sys.modules, "optimum.onnxruntime", module)
+        (tmp_path / "decoder_model.onnx").write_bytes(b"x")
+        (tmp_path / "model.int4.onnx").write_bytes(b"x")
+        with pytest.raises(ModelLoadError, match="one graph") as raised:
+            load_causal(str(tmp_path), ExecutionSettings())
+        assert "decoder_model.onnx" in raised.value.detail
+        # model.onnx beside other graphs: optimum takes model.onnx first
+        (tmp_path / "model.onnx").write_bytes(b"x")
+        assert load_causal(str(tmp_path), ExecutionSettings()).path == str(tmp_path)
 
     def test_optimum_failures_become_load_errors(self, monkeypatch):
         class Broken:

@@ -11,7 +11,7 @@ from the config's ``inputs`` map, and batching.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, TypeVar
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, TypeVar
 
 import numpy as np
 
@@ -105,6 +105,15 @@ def prepare_tokenizer(loaded: Any, serving: Any) -> Any:
     return tokenizer
 
 
-def batches(items: Sequence[T], size: int) -> Iterator[List[T]]:
-    for start in range(0, len(items), max(1, size)):
-        yield list(items[start : start + size])
+def length_batches(items: Sequence[T], size: int, length: Callable[[T], int]) -> Iterator[Tuple[List[int], List[T]]]:
+    """``(positions, batch)`` of at most *size* items of similar *length*, shortest first.
+
+    A batch is padded to its longest item, so grouping items of similar length avoids
+    running the model over padding; *positions* puts each result back in input order.
+    The sort is stable, so equal lengths keep their order.
+    """
+    order = sorted(range(len(items)), key=lambda i: length(items[i]))
+    step = max(1, size)
+    for start in range(0, len(order), step):
+        positions = order[start : start + step]
+        yield positions, [items[i] for i in positions]

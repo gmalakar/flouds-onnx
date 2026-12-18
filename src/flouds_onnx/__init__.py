@@ -43,7 +43,7 @@ from flouds_onnx.store.manifest import ModelManifest
 if TYPE_CHECKING:
     from flouds_onnx.store.export import export_model
 
-__version__ = "3.3.0"
+__version__ = "3.4.0"
 __all__ = [
     # Loading
     "load_version",

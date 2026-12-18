@@ -17,7 +17,8 @@ Embeddings from an ``fe`` version, exactly as its serving config says:
    ``prompts.passage``, e.g. e5's ``query: ``) before every chunk; none when the
    caller gives no ``input_type`` or the config has no such prompt. The returned
    chunk texts are without it;
-4. one ``session.run`` per ``batch_size`` chunks across all texts;
+4. one ``session.run`` per ``batch_size`` chunks across all texts, chunks of similar
+   length together (less padding), results back in order;
 5. pooling over the attention mask, then ``output_dimension`` (matryoshka) and L2
    normalisation;
 6. ``join``: the chunk vectors' mean or max (normalised again), or none.
@@ -35,9 +36,9 @@ import numpy as np
 from flouds_onnx.serving.compile import l2_normalize, pool
 from flouds_onnx.tasks._common import (
     TaskError,
-    batches,
     check_overrides,
     encoder_feed,
+    length_batches,
     prepare_tokenizer,
     require_resolved,
     run_encoder,
@@ -104,8 +105,8 @@ def embed(
     flat = [chunk for chunks in chunked for chunk in chunks]
     if prompt:
         flat = [prompt + _fit(tokenizer, config, chunk, reserved) for chunk in flat]
-    vectors: List[np.ndarray] = []
-    for batch in batches(flat, config.batch_size):
+    vectors: List[np.ndarray] = [np.empty(0)] * len(flat)
+    for positions, batch in length_batches(flat, config.batch_size, len):
         encoded = tokenizer(
             batch,
             padding=True,
@@ -119,7 +120,8 @@ def embed(
             pooled = pooled[:, :output_dimension]
         if config.normalize:
             pooled = l2_normalize(pooled)
-        vectors.extend(pooled)
+        for position, vector in zip(positions, pooled):
+            vectors[position] = vector
 
     results: List[Embedding] = []
     position = 0

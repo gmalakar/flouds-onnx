@@ -7,6 +7,39 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-18
+
+Export quantization, decoder LLM folders, length-sorted batches and the CPU memory arena
+setting. A manifest written by 3.4.0 has
+`export_options.quantize`, which earlier versions refuse (the manifest forbids unknown
+fields): upgrade every reader together.
+
+### Added
+
+- `ExportOptions.quantize` (`export_model(..., quantize=...)`): `"int4"` (weight-only
+  4-bit MatMul weights, onnxruntime `MatMulNBits`; decoder `llm` and `s2s`; CPU and CUDA),
+  `"int8"` (the exporter's `dynamic_int8`; not for decoder LLMs) or `"fp16"`. The
+  quantized graph replaces the exported one (flouds-model-exporter `quantize_replace`), so
+  a decoder `llm` keeps one `model.onnx`. The manifest's `export_options.quantize` records it.
+- `ExecutionSettings.cpu_mem_arena` (default None: ONNX Runtime's default, on): False turns
+  the CPU memory arena off for every session of the load. Measured on Qwen2.5-Instruct 4-bit
+  (CPU, 1,161-token prompt, 64 new tokens): kept memory 0.99 instead of 1.77 GB at 0.5B and
+  1.75 instead of 1.96 GB at 1.5B, but the 1.5B peak rose from 3.19 to 3.88 GB; speed about
+  the same. Part of the session cache key.
+
+### Changed
+
+- `embed`, `rerank`, `classify` and `extract_entities` batch their inputs by length (shortest
+  first; results in input order), so a batch is not padded to an unrelated long text. Same
+  results; less work on mixed lengths (`_common.length_batches` replaces `batches`).
+- The `export` extra needs flouds-model-exporter 2.1.1 or later (int4, `quantize_replace`, the
+  fast tokenizer of LLM exports).
+- `load_causal` (decoder `llm`) raises `ModelLoadError` when the folder has several graphs
+  and no `model.onnx`; optimum would load the first match and only log a warning.
+- README: decoder `llm` folders hold one `model.onnx`; 4-bit graphs load on CPU and CUDA;
+  dynamic int8 is not for decoders; GPU install (`onnxruntime-gpu`,
+  `CUDAExecutionProvider`); export quantization.
+
 ## [3.3.0] - 2026-12-17
 
 Final release of 3.3.0rc1, unchanged: query and passage prompts for embedding models (`EmbeddingServing.prompts`, `default_serving(..., st_config=...)`, `embed(..., input_type=...)`).

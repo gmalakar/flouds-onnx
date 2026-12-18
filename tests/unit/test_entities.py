@@ -222,6 +222,10 @@ def test_a_batch_of_different_lengths_drops_padding(tmp_path):
     short, long = extract_entities(loaded, ["ann", "ann says hi to everyone"])
     assert [(e.text, e.start, e.end) for e in short.entities] == [("ann", 0, 3)]
     assert [e.text for e in long.entities] == ["ann"]
+    # 3.4.0: texts are batched by length; the results keep the input order
+    long2, short2, hi = extract_entities(loaded, ["ann says hi to everyone", "ann", "hi"])
+    assert (long2.text, short2.text, hi.text) == ("ann says hi to everyone", "ann", "hi")
+    assert [e.text for e in long2.entities] == ["ann"] and hi.entities == []
 
 
 def test_long_text_is_truncated_to_max_tokens(tmp_path):

@@ -46,6 +46,7 @@ class ExportOptions(BaseModel):
     normalize_embeddings: Optional[bool] = None
     use_external_data_format: Optional[bool] = None
     merge: Optional[bool] = None
+    quantize: Optional[str] = None
 
 
 class ModelManifest(BaseModel):

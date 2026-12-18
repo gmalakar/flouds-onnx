@@ -27,9 +27,9 @@ import numpy as np
 
 from flouds_onnx.tasks._common import (
     TaskError,
-    batches,
     check_overrides,
     encoder_feed,
+    length_batches,
     prepare_tokenizer,
     require_resolved,
     run_encoder,
@@ -61,11 +61,12 @@ def rerank(
     query = _prepare(config, query)
     tokenizer = prepare_tokenizer(loaded, config)
     batch_size = int(accepted.get("batch_size") or config.batch_size)
-    scores: List[float] = []
-    for batch in batches([_prepare(config, p) for p in passages], batch_size):
+    scores: List[float] = [0.0] * len(passages)
+    for positions, batch in length_batches([_prepare(config, p) for p in passages], batch_size, len):
         encoded = _encode_pairs(tokenizer, config, [query] * len(batch), batch)
         logits = run_encoder(loaded, config, encoder_feed(config, encoded))
-        scores.extend(float(s) for s in _scores(logits, config.score))
+        for position, score in zip(positions, _scores(logits, config.score)):
+            scores[position] = float(score)
     return scores
 
 
@@ -87,8 +88,12 @@ def classify(
     firsts = [_prepare(config, t) for t in texts]
     seconds = [_prepare(config, t) for t in text_pairs] if text_pairs is not None else None
     kwargs: Dict[str, Any] = {"padding": True, "max_length": config.tokenizer.max_tokens, "return_tensors": "np"}
-    results: List[Classification] = []
-    for batch in batches(list(range(len(firsts))), config.batch_size):
+    results: List[Optional[Classification]] = [None] * len(firsts)
+
+    def pair_length(i: int) -> int:
+        return len(firsts[i]) + (len(seconds[i]) if seconds is not None else 0)
+
+    for _positions, batch in length_batches(list(range(len(firsts))), config.batch_size, pair_length):
         if seconds is None:
             encoded = tokenizer([firsts[i] for i in batch], truncation=True, **kwargs)
         else:
@@ -100,10 +105,10 @@ def classify(
         labels = list(config.labels) or [f"LABEL_{i}" for i in range(probs.shape[1])]
         if len(labels) != probs.shape[1]:
             raise TaskError(f"The model gives {probs.shape[1]} scores for {len(labels)} labels")
-        for row in probs:
+        for position, row in zip(batch, probs):
             scores = {label: float(value) for label, value in zip(labels, row)}
-            results.append(Classification(label=labels[int(np.argmax(row))], scores=scores))
-    return results
+            results[position] = Classification(label=labels[int(np.argmax(row))], scores=scores)
+    return [result for result in results if result is not None]
 
 
 def _prepare(config: Any, text: str) -> str:

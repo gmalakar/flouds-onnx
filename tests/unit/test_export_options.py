@@ -102,3 +102,31 @@ class TestOptionsReachTheExporter:
 
         seen = self._exported_with(tmp_path, optimize=True, hf_token="secret")
         assert seen["optimize"] is True and seen["hf_token"] == "secret"
+
+    def test_quantize_replaces_the_graph_and_is_recorded(self, tmp_path, monkeypatch):
+        """3.4.0 (flouds-model-exporter 2.1.0): the quantized graph replaces the exported
+        one, int8 is the exporter's dynamic_int8, and the manifest records the choice."""
+        from flouds_onnx.store.manifest import ExportOptions as ManifestExportOptions
+
+        called = {}
+        pipeline = MagicMock()
+        pipeline.export.side_effect = lambda **kw: called.update(kw) or "ok"
+        monkeypatch.setitem(sys.modules, "model_exporter", MagicMock())
+        monkeypatch.setitem(sys.modules, "model_exporter.export", MagicMock())
+        monkeypatch.setitem(sys.modules, "model_exporter.export.pipeline", pipeline)
+
+        model_dir = str(tmp_path / "models" / "llm" / "model")
+        for chosen, exporter in (("int4", "int4"), ("int8", "dynamic_int8"), ("fp16", "fp16")):
+            called.clear()
+            ExporterBridge.export("org/model", model_dir, "llm", merge=True, quantize=chosen)
+            assert called["quantize"] == exporter and called["quantize_replace"] is True
+        called.clear()
+        ExporterBridge.export("org/model", model_dir, "llm")
+        assert "quantize" not in called and "quantize_replace" not in called
+
+        record = ExportOptions(quantize="int4").manifest_record()
+        assert record["quantize"] == "int4"
+        assert ManifestExportOptions(**record).quantize == "int4"
+        assert ExportOptions().manifest_record()["quantize"] is None
+        with pytest.raises(ValueError):
+            ExportOptions(quantize="int3")

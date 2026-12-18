@@ -19,9 +19,12 @@ option means adding one field here.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+# flouds-model-exporter's names for the quantize choices.
+_EXPORTER_QUANTIZE = {"int4": "int4", "int8": "dynamic_int8", "fp16": "fp16"}
 
 
 class SafeExportOptions(BaseModel):
@@ -40,6 +43,11 @@ class SafeExportOptions(BaseModel):
     use_fallback_if_failed: bool = False
     merge: bool = False
     skip_validator: bool = False
+    # Quantize the exported graphs in place (flouds-model-exporter 2.1.0
+    # quantize_replace): int4 = weight-only 4-bit MatMul weights (decoder LLMs,
+    # seq2seq; CPU and CUDA), int8 = dynamic int8 (weights and activations; not
+    # for decoder LLMs), fp16 (the usual GPU choice). None: full precision.
+    quantize: Optional[Literal["int4", "int8", "fp16"]] = None
     # Branch, tag or commit of the model repository. A commit hash gives a
     # reproducible export; None means the repository's main branch.
     revision: Optional[str] = None
@@ -112,6 +120,11 @@ class ExportOptions(SafeExportOptions):
             kwargs["revision"] = self.revision
         if self.hf_token is not None:
             kwargs["huggingface_hub_token"] = self.hf_token
+        if self.quantize is not None:
+            # The quantized graph replaces the exported one: the folder is what is served
+            # (a decoder llm must keep its one model.onnx).
+            kwargs["quantize"] = _EXPORTER_QUANTIZE[self.quantize]
+            kwargs["quantize_replace"] = True
         kwargs.update(self.extra)
         return kwargs
 
@@ -129,4 +142,5 @@ class ExportOptions(SafeExportOptions):
             "normalize_embeddings": self.normalize_embeddings,
             "use_external_data_format": self.use_external_data_format,
             "merge": self.merge,
+            "quantize": self.quantize,
         }

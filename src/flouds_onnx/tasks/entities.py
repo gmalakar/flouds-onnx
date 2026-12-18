@@ -29,9 +29,9 @@ import numpy as np
 
 from flouds_onnx.tasks._common import (
     TaskError,
-    batches,
     check_overrides,
     encoder_feed,
+    length_batches,
     prepare_tokenizer,
     require_resolved,
     run_encoder,
@@ -84,8 +84,8 @@ def extract_entities(
     if not getattr(tokenizer, "is_fast", False):
         raise TaskError("Entity extraction needs a fast tokenizer (offsets); set tokenizer.legacy false")
     cleaned = [clean_text(t, config.cleanup) for t in texts]
-    results: List[Entities] = []
-    for batch in batches(cleaned, config.batch_size):
+    results: List[Optional[Entities]] = [None] * len(cleaned)
+    for positions, batch in length_batches(cleaned, config.batch_size, len):
         inputs = [t.lower() if config.tokenizer.lowercase else t for t in batch]
         encoded = tokenizer(
             inputs,
@@ -104,10 +104,10 @@ def extract_entities(
             raise TaskError(f"The model gives {probs.shape[-1]} scores per token for {len(labels)} labels")
         offsets = np.asarray(encoded["offset_mapping"])
         mask = np.asarray(encoded.get("attention_mask", np.ones(offsets.shape[:2], dtype=np.int64)))
-        for row, text in enumerate(batch):
+        for row, (position, text) in enumerate(zip(positions, batch)):
             words = _words(config, labels, probs[row], offsets[row], mask[row], encoded.word_ids(row))
-            results.append(Entities(text=text, entities=_spans(config, text, words)))
-    return results
+            results[position] = Entities(text=text, entities=_spans(config, text, words))
+    return [result for result in results if result is not None]
 
 
 def _words(config: Any, labels: List[str], probs: np.ndarray, offsets: np.ndarray, mask: np.ndarray, word_ids: List[Optional[int]]) -> List[_Word]:

@@ -12,12 +12,16 @@ when the export has one) from a local model folder. Needs the ``seq2seq`` extra.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, Dict
 
 from flouds_onnx.exceptions import ModelLoadError, OptimumNotInstalledError
 from flouds_onnx.runtime.execution import CPU_PROVIDER, ExecutionSettings
 
 log = logging.getLogger(__name__)
+
+# The graph optimum's ORTModelForCausalLM loads first: a merged decoder with KV cache.
+CAUSAL_GRAPH = "model.onnx"
 
 
 def _load_kwargs(execution: ExecutionSettings) -> Dict[str, Any]:
@@ -53,12 +57,21 @@ def load_seq2seq(model_dir: str, execution: ExecutionSettings) -> Any:
 
 
 def load_causal(model_dir: str, execution: ExecutionSettings) -> Any:
-    """An ORTModelForCausalLM. Raises OptimumNotInstalledError or ModelLoadError."""
+    """An ORTModelForCausalLM from the folder's ``model.onnx`` (or its only graph).
+    Raises OptimumNotInstalledError, or ModelLoadError (also when several graphs and
+    no ``model.onnx`` leave the choice open)."""
     try:
         from optimum.onnxruntime import ORTModelForCausalLM
     except ImportError as exc:
         raise OptimumNotInstalledError() from exc
 
+    graphs = sorted(p.relative_to(model_dir).as_posix() for p in Path(model_dir).rglob("*.onnx"))
+    if CAUSAL_GRAPH not in graphs and len(graphs) > 1:
+        # optimum would load the first match and only log a warning.
+        raise ModelLoadError(
+            f"A decoder llm folder holds one graph, {CAUSAL_GRAPH}; '{model_dir}' has several",
+            detail=", ".join(graphs),
+        )
     try:
         model = ORTModelForCausalLM.from_pretrained(model_dir, **_load_kwargs(execution))
     except Exception as exc:

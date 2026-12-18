@@ -70,3 +70,20 @@ def test_s2s_version(tmp_path):
     assert model.is_seq2seq and model.seq2seq_model is not None
     generated = generate(model, "summarize: The quick brown fox jumps over the lazy dog.", overrides={"max_new_tokens": 32})
     assert isinstance(generated.text, str) and generated.text
+
+
+def test_llm_int4_version(tmp_path):
+    """3.4.0: a decoder exported as one weight-only 4-bit model.onnx loads and generates."""
+    import onnx
+
+    from flouds_onnx import load_version
+    from flouds_onnx.tasks import generate
+
+    manifest = _prepare(tmp_path, "hf-internal-testing/tiny-random-LlamaForCausalLM", "llm", merge=True, quantize="int4", skip_validator=True)
+    model_dir = tmp_path / "llm" / manifest.folder
+    assert manifest.onnx_files == ["model.onnx"] and manifest.export_options.quantize == "int4"
+    assert "MatMulNBits" in {node.op_type for node in onnx.load(str(model_dir / "model.onnx")).graph.node}
+    model = load_version(tmp_path)
+    assert model.is_causal
+    generated = generate(model, "Hello", overrides={"max_new_tokens": 8})
+    assert isinstance(generated.text, str)

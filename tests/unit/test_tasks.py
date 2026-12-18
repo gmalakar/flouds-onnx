@@ -216,6 +216,38 @@ def test_embed_batches_across_texts(tmp_path):
     assert calls == [2, 1] and len(results) == 3
 
 
+def test_embed_batches_chunks_of_similar_length_and_keeps_the_order(tmp_path):
+    """3.4.0: chunks are batched by length (less padding); results come back in order
+    and equal what each text gives alone."""
+    session = _encoder_session()
+    widths = []
+    real_run = session.run
+
+    class Counting:
+        def run(self, names, feed):
+            widths.append(feed["input_ids"].shape)
+            return real_run(names, feed)
+
+    loaded = _loaded(tmp_path, Counting(), _fe(batch_size=2), "fe")
+    texts = ["a b c d e", "a", "b c d e a b", "c"]
+    together = embed(loaded, texts)
+    # the two one-word texts share a batch; the long ones another
+    assert widths[0][0] == 2 and widths[0][1] < widths[1][1]
+    alone = [embed(loaded, [text])[0] for text in texts]
+    for mixed, single in zip(together, alone):
+        assert np.allclose(mixed.vector, single.vector, atol=1e-6)
+
+
+def test_length_batches_positions_restore_the_order():
+    from flouds_onnx.tasks._common import length_batches
+
+    items = ["ccc", "a", "bb", "dddd", "e"]
+    got = list(length_batches(items, 2, len))
+    assert got == [([1, 4], ["a", "e"]), ([2, 0], ["bb", "ccc"]), ([3], ["dddd"])]
+    assert list(length_batches([], 2, len)) == []
+    assert [batch for _, batch in length_batches(items, 0, len)] == [["a"], ["e"], ["bb"], ["ccc"], ["dddd"]]
+
+
 def test_embed_refuses_an_unresolved_config(tmp_path):
     loaded = _loaded(tmp_path, _encoder_session(), EmbeddingServing(onnx_file="model.onnx"), "fe")
     with pytest.raises(TaskError, match="resolved"):
@@ -307,6 +339,9 @@ def test_rerank_scores_in_passage_order(tmp_path):
     scores = rerank(loaded, "q", ["a", "e", "c"])
     q = VOCAB.index("q")
     assert scores == [float(q + VOCAB.index(p)) for p in ("a", "e", "c")]
+    mixed = ["a b c", "e", "c d", "a"]
+    loaded = _loaded(tmp_path, _logits_session(1), _ranker(batch_size=2), "ranker")
+    assert rerank(loaded, "q", mixed) == [rerank(loaded, "q", [p])[0] for p in mixed]
 
 
 def test_rerank_activation_and_logit_index(tmp_path):
@@ -379,6 +414,9 @@ def test_classify_text_pairs_encode_both_segments(tmp_path):
     joined = classify(loaded, ["a b", "c d-a", "e a"])
     assert [p.scores for p in pairs] == [j.scores for j in joined]
     assert all(p.label == "neutral" for p in pairs)
+    mixed = classify(loaded, ["a b c d", "e", "c d", "a"], text_pairs=["a", "b c d", "e", "d"])
+    alone = [classify(loaded, [t], text_pairs=[u])[0] for t, u in (("a b c d", "a"), ("e", "b c d"), ("c d", "e"), ("a", "d"))]
+    assert [m.scores for m in mixed] == [a.scores for a in alone]
     assert classify(loaded, [], text_pairs=[]) == []
 
 
