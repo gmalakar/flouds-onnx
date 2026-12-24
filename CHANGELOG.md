@@ -7,6 +7,10 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-23
+
+Entities over a whole long text, and classifier exports with flouds-model-exporter 2.2.0.
+
 ### Fixed
 
 - `export_model(..., "tc", ...)` without a task exports `token-classification`; it used
