@@ -9,9 +9,11 @@ Named entities from a token classifier (``tc``): per-token tags joined into span
 
 1. Each text gets the config's ``cleanup`` (and lowercasing when the tokenizer wants
    it); offsets refer to the cleaned text, which is returned with the entities.
-2. The text is tokenized (truncated to ``tokenizer.max_tokens``) with character
-   offsets; the graph gives one score row per token, ``score.activation`` turns it
-   into probabilities.
+2. The text is tokenized with character offsets in windows of ``tokenizer.max_tokens``
+   that overlap by a quarter of a window (at most 128 tokens), so a long text is read
+   whole; the graph gives one score row per token, ``score.activation`` turns it into
+   probabilities. Windows run ``batch_size`` at a time. A word seen in two windows
+   keeps the tags of the window where it sits furthest from an edge.
 3. Sub-tokens are grouped into words (the fast tokenizer's word ids); a word's
    scores are its first sub-token's, their average or their maximum (``aggregation``);
    its tag is the best one.
@@ -23,7 +25,7 @@ Needs a fast tokenizer (offsets and word ids). No request overrides.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -84,6 +86,8 @@ def extract_entities(
     if not getattr(tokenizer, "is_fast", False):
         raise TaskError("Entity extraction needs a fast tokenizer (offsets); set tokenizer.legacy false")
     cleaned = [clean_text(t, config.cleanup) for t in texts]
+    max_tokens = config.tokenizer.max_tokens
+    stride = window_stride(max_tokens)
     results: List[Optional[Entities]] = [None] * len(cleaned)
     for positions, batch in length_batches(cleaned, config.batch_size, len):
         inputs = [t.lower() if config.tokenizer.lowercase else t for t in batch]
@@ -91,27 +95,58 @@ def extract_entities(
             inputs,
             padding=True,
             truncation=True,
-            max_length=config.tokenizer.max_tokens,
+            max_length=max_tokens,
+            stride=stride,
+            return_overflowing_tokens=stride > 0,
             return_offsets_mapping=True,
             return_tensors="np",
         )
-        logits = np.asarray(run_encoder(loaded, config, encoder_feed(config, encoded)), dtype=np.float64)
-        if logits.ndim != 3:
-            raise TaskError(f"A token classifier output must be (batch, tokens, labels), not rank {logits.ndim}")
-        probs = _activate(logits, config.score.activation)
+        offsets = np.asarray(encoded["offset_mapping"])
+        mask = np.asarray(encoded.get("attention_mask", np.ones(offsets.shape[:2], dtype=np.int64)))
+        samples = np.asarray(encoded.get("overflow_to_sample_mapping", np.arange(len(batch))))
+        probs = _window_probs(loaded, config, encoded, len(samples))
         labels = list(config.labels) or [f"LABEL_{i}" for i in range(probs.shape[-1])]
         if len(labels) != probs.shape[-1]:
             raise TaskError(f"The model gives {probs.shape[-1]} scores per token for {len(labels)} labels")
-        offsets = np.asarray(encoded["offset_mapping"])
-        mask = np.asarray(encoded.get("attention_mask", np.ones(offsets.shape[:2], dtype=np.int64)))
-        for row, (position, text) in enumerate(zip(positions, batch)):
-            words = _words(config, labels, probs[row], offsets[row], mask[row], encoded.word_ids(row))
+        best: List[Dict[int, Tuple[int, _Word]]] = [{} for _ in batch]
+        for window, sample in enumerate(samples):
+            kept = best[int(sample)]
+            for word_id, margin, word in _words(config, labels, probs[window], offsets[window], mask[window], encoded.word_ids(window)):
+                if word_id not in kept or margin > kept[word_id][0]:
+                    kept[word_id] = (margin, word)
+        for sample, (position, text) in enumerate(zip(positions, batch)):
+            words = [kept[1] for _, kept in sorted(best[sample].items())]
             results[position] = Entities(text=text, entities=_spans(config, text, words))
     return [result for result in results if result is not None]
 
 
-def _words(config: Any, labels: List[str], probs: np.ndarray, offsets: np.ndarray, mask: np.ndarray, word_ids: List[Optional[int]]) -> List[_Word]:
-    """One tagged word per tokenizer word id (special and padding tokens dropped)."""
+def window_stride(max_tokens: int) -> int:
+    """Tokens two windows of a long text share: a quarter of a window, at most 128."""
+    return min(128, max(0, max_tokens // 4))
+
+
+def _window_probs(loaded: Any, config: Any, encoded: Any, windows: int) -> np.ndarray:
+    """Tag probabilities of every window, ``(windows, tokens, labels)``; ``batch_size`` windows a run."""
+    feed = encoder_feed(config, encoded)
+    step = max(1, int(config.batch_size))
+    parts = []
+    for start in range(0, windows, step):
+        logits = np.asarray(
+            run_encoder(loaded, config, {name: value[start : start + step] for name, value in feed.items()}),
+            dtype=np.float64,
+        )
+        if logits.ndim != 3:
+            raise TaskError(f"A token classifier output must be (batch, tokens, labels), not rank {logits.ndim}")
+        parts.append(logits)
+    return _activate(np.concatenate(parts, axis=0), config.score.activation)
+
+
+def _words(
+    config: Any, labels: List[str], probs: np.ndarray, offsets: np.ndarray, mask: np.ndarray, word_ids: List[Optional[int]]
+) -> List[Tuple[int, int, _Word]]:
+    """``(word id, margin, word)`` per tokenizer word id in one window (special and padding
+    tokens dropped); the margin is how many of the window's tokens lie between the word
+    and the nearer edge."""
     groups: List[Tuple[Optional[int], List[int]]] = []
     for index, word in enumerate(word_ids):
         start, end = int(offsets[index][0]), int(offsets[index][1])
@@ -121,8 +156,10 @@ def _words(config: Any, labels: List[str], probs: np.ndarray, offsets: np.ndarra
             groups[-1][1].append(index)
         else:
             groups.append((word, [index]))
-    words: List[_Word] = []
-    for _, tokens in groups:
+    content = [index for _, tokens in groups for index in tokens]
+    first, last = (content[0], content[-1]) if content else (0, 0)
+    words: List[Tuple[int, int, _Word]] = []
+    for word_id, tokens in groups:
         rows = probs[tokens]
         if config.aggregation == "first":
             scores = rows[0]
@@ -131,7 +168,9 @@ def _words(config: Any, labels: List[str], probs: np.ndarray, offsets: np.ndarra
         else:  # max: the sub-token with the most confident tag
             scores = rows[int(np.argmax(rows.max(axis=1)))]
         best = int(np.argmax(scores))
-        words.append(_Word(int(offsets[tokens[0]][0]), int(offsets[tokens[-1]][1]), labels[best], float(scores[best])))
+        margin = min(tokens[0] - first, last - tokens[-1])
+        tagged = _Word(int(offsets[tokens[0]][0]), int(offsets[tokens[-1]][1]), labels[best], float(scores[best]))
+        words.append((int(word_id or 0), margin, tagged))
     return words
 
 

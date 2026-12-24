@@ -251,3 +251,27 @@ def test_a_slow_tokenizer_is_refused(tmp_path):
     )
     with pytest.raises(TaskError, match="fast tokenizer"):
         extract_entities(slow, ["ada"])
+
+
+def test_a_long_text_is_read_whole_in_overlapping_windows(tmp_path):
+    """Windows of max_tokens overlapping by a quarter: entities past the first window are
+    found, and a name across a window edge comes back once, whole."""
+    loaded = _names(tmp_path, tokenizer=TokenizerSettings(max_tokens=8), batch_size=2)
+    words = ["lived"] * 6 + ["ada", "lovelace"] + ["in"] * 20 + ["grace", "hopper", "in", "paris"]
+    text = " ".join(words)
+    [result] = extract_entities(loaded, [text])
+    assert [(e.label, e.text) for e in result.entities] == [
+        ("PER", "ada lovelace"),
+        ("PER", "grace hopper"),
+        ("LOC", "paris"),
+    ]
+    for entity in result.entities:
+        assert text[entity.start : entity.end] == entity.text
+
+
+def test_texts_of_different_lengths_keep_their_own_entities(tmp_path):
+    loaded = _names(tmp_path, tokenizer=TokenizerSettings(max_tokens=8), batch_size=1)
+    long_text = " ".join(["in"] * 15 + ["london"])
+    first, second = extract_entities(loaded, [long_text, "ada in paris"])
+    assert [(e.label, e.text) for e in first.entities] == [("LOC", "london")]
+    assert [(e.label, e.text) for e in second.entities] == [("PER", "ada"), ("LOC", "paris")]

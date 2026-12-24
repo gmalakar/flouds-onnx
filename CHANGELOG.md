@@ -7,6 +7,20 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `export_model(..., "tc", ...)` without a task exports `token-classification`; it used
+  `feature-extraction`, which gives a graph without the token labels.
+
+### Changed
+
+- The `export` extra needs flouds-model-exporter 2.2.0 or later 2.x, the first that exports
+  classifiers (`sc`, `tc`).
+- `extract_entities` (`tc`) reads a whole long text: it is tokenized in windows of
+  `tokenizer.max_tokens` that overlap by a quarter of a window (at most 128 tokens), run
+  `batch_size` windows at a time. A word in two windows keeps the tags of the window where it
+  sits furthest from an edge. Before, only the first window was read and the rest was cut off.
+
 ## [3.4.0] - 2026-12-18
 
 Export quantization, decoder LLM folders, length-sorted batches and the CPU memory arena

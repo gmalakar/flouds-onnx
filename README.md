@@ -160,7 +160,7 @@ manifest = export_model(
   LLMs, small decoders answer gibberish) or `"fp16"` (the usual GPU choice; slower than
   fp32 on CPU). The quantized graph replaces the exported one, so the folder holds what
   is served (a decoder `llm` keeps its one `model.onnx`), and the manifest records the
-  choice. Needs flouds-model-exporter 2.1.1 (the `export` extra), whose README has the
+  choice. Needs flouds-model-exporter 2.2.0 (the `export` extra), whose README has the
   details. A decoder: `export_model("Qwen/Qwen2.5-0.5B-Instruct", "llm", root,
   merge=True, quantize="int4")`.
 

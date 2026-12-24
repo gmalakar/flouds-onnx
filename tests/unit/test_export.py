@@ -60,6 +60,12 @@ class TestExportModel:
         assert manifest.export_options.task == "text-classification"
         assert sorted(p.name for p in tmp_path.iterdir()) == ["staging"], "the exporter's own folders are removed"
 
+    @pytest.mark.parametrize("kind, task", [("sc", "text-classification"), ("tc", "token-classification")])
+    def test_a_classifier_without_a_task_gets_its_own(self, tmp_path, kind, task):
+        with patch(EXPORT, side_effect=_fake_export()) as bridge:
+            manifest = export_model("org/m", kind, tmp_path / "models")
+        assert bridge.call_args.kwargs["task"] == task == manifest.export_options.task
+
     def test_the_token_is_never_recorded(self, tmp_path):
         with patch(EXPORT, side_effect=_fake_export()):
             export_model("org/m", "fe", tmp_path / "models", options=ExportOptions(hf_token="secret-token"))

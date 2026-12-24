@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 MODEL_FOR_DEFAULT_TASKS: Dict[str, str] = {
     "fe": "feature-extraction",
     "sc": "text-classification",
+    "tc": "token-classification",
     "ranker": "text-classification",
     "s2s": "seq2seq-lm",
     "llm": "text-generation-with-past",
